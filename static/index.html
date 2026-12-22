@@ -226,18 +226,6 @@
       transition: transform 0.25s;
     }
     .photo-wrap:hover img { transform: scale(1.03); }
-    .score-badge {
-      position: absolute;
-      top: 8px;
-      left: 8px;
-      font-size: 11px;
-      font-weight: 700;
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: rgba(11, 13, 20, 0.78);
-      border: 1px solid rgba(255,255,255,0.2);
-      color: #86efac;
-    }
     .photo-foot {
       padding: 8px 10px;
       display: flex;
@@ -649,7 +637,6 @@
         item.innerHTML = `
           <div class="photo-wrap" onclick="openLightbox('${safePreview}', '${safeDownload}', '${safeName}')">
             <img src="${preview}" loading="lazy" alt="${fname}" />
-            ${showMatchScore ? `<span class="score-badge">${p.match_percentage || 0}% match</span>` : ''}
           </div>
           <div class="photo-foot">
             <span class="album-tag" title="${p.album_name || ''}">${p.album_name || 'Wedding'}</span>
