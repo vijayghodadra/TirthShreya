@@ -476,3 +476,154 @@ def delete_event_data(db_path: str, event_id: str) -> int:
     conn.commit()
     conn.close()
     return deleted
+
+
+def get_indexed_photos_for_export(db_path: str, event_id: str) -> List[Tuple[str, str, str, str, int]]:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    cur.execute(
+        f"""
+        SELECT file_id, file_name, folder_id, folder_name, face_count
+        FROM indexed_photos
+        WHERE event_id = {p}
+        ORDER BY folder_name, file_name
+        """,
+        (event_id,),
+    )
+    rows = cur.fetchall()
+    conn.close()
+    return [(r[0], r[1] or r[0], r[2] or "", r[3] or "", r[4] or 0) for r in rows]
+
+
+def save_indexed_photos_metadata(
+    db_path: str,
+    event_id: str,
+    event_name: str,
+    photos: List[Dict[str, Any]],
+) -> int:
+    if not photos:
+        return 0
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    pg = is_postgres()
+
+    cur.execute(
+        f"""
+        INSERT INTO events (event_id, event_name, status, message, updated_at)
+        VALUES ({p}, {p}, 'completed', 'Synced photos metadata', CURRENT_TIMESTAMP)
+        ON CONFLICT (event_id) DO UPDATE SET
+            event_name = EXCLUDED.event_name,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (event_id, event_name or event_id),
+    )
+
+    rows = [
+        (
+            event_id,
+            it["file_id"],
+            it.get("file_name") or it["file_id"],
+            it.get("folder_id") or "",
+            it.get("folder_name") or "",
+            int(it.get("face_count") or 0),
+        )
+        for it in photos
+    ]
+
+    if pg and execute_values is not None:
+        execute_values(
+            cur,
+            """
+            INSERT INTO indexed_photos
+            (event_id, file_id, file_name, folder_id, folder_name, face_count)
+            VALUES %s
+            ON CONFLICT (event_id, file_id) DO UPDATE SET
+                file_name = EXCLUDED.file_name,
+                folder_id = EXCLUDED.folder_id,
+                folder_name = EXCLUDED.folder_name,
+                face_count = EXCLUDED.face_count
+            """,
+            rows,
+        )
+    else:
+        cur.executemany(
+            f"""
+            INSERT INTO indexed_photos
+            (event_id, file_id, file_name, folder_id, folder_name, face_count)
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p})
+            ON CONFLICT (event_id, file_id) DO UPDATE SET
+                file_name = EXCLUDED.file_name,
+                folder_id = EXCLUDED.folder_id,
+                folder_name = EXCLUDED.folder_name,
+                face_count = EXCLUDED.face_count
+            """,
+            rows,
+        )
+
+    conn.commit()
+    conn.close()
+    return len(rows)
+
+
+def get_event_all_photos(
+    db_path: str,
+    event_id: str,
+    album_name: str = "ALL",
+    offset: int = 0,
+    limit: int = 60,
+) -> Dict[str, Any]:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+
+    cur.execute(
+        f"SELECT DISTINCT folder_name FROM indexed_photos WHERE event_id = {p} AND folder_name != '' ORDER BY folder_name",
+        (event_id,),
+    )
+    albums = [r[0] for r in cur.fetchall()]
+
+    if album_name and album_name != "ALL":
+        cur.execute(
+            f"SELECT COUNT(*) FROM indexed_photos WHERE event_id = {p} AND folder_name = {p}",
+            (event_id, album_name),
+        )
+        total = cur.fetchone()[0]
+        cur.execute(
+            f"""
+            SELECT file_id, file_name, folder_id, folder_name, face_count
+            FROM indexed_photos
+            WHERE event_id = {p} AND folder_name = {p}
+            ORDER BY folder_name, file_name
+            LIMIT {p} OFFSET {p}
+            """,
+            (event_id, album_name, limit, offset),
+        )
+    else:
+        cur.execute(f"SELECT COUNT(*) FROM indexed_photos WHERE event_id = {p}", (event_id,))
+        total = cur.fetchone()[0]
+        cur.execute(
+            f"""
+            SELECT file_id, file_name, folder_id, folder_name, face_count
+            FROM indexed_photos
+            WHERE event_id = {p}
+            ORDER BY folder_name, file_name
+            LIMIT {p} OFFSET {p}
+            """,
+            (event_id, limit, offset),
+        )
+
+    rows = cur.fetchall()
+    conn.close()
+    photos = [
+        {
+            "photo_id": r[0],
+            "file_name": r[1] or r[0],
+            "album_id": r[2] or "",
+            "album_name": r[3] or "Wedding",
+            "face_count": r[4] or 0,
+        }
+        for r in rows
+    ]
+    return {"photos": photos, "total": total, "albums": albums}

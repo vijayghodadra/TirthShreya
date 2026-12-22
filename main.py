@@ -1,11 +1,14 @@
 import os
+import io
+import re
 import json
 import base64
 import threading
+from urllib.parse import quote
 from typing import List, Optional, Dict, Any, Union
-from fastapi import FastAPI, HTTPException, status, File, UploadFile, Form
+from fastapi import FastAPI, HTTPException, status, File, UploadFile, Form, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import uvicorn
@@ -16,6 +19,7 @@ from face_engine import FaceRecognitionEngine
 from drive_indexer import (
     index_drive_folders,
     parse_folder_links,
+    fetch_drive_image_bytes,
     drive_download_url,
     drive_preview_url,
 )
@@ -111,6 +115,17 @@ class ImportEmbeddingsRequest(BaseModel):
     event_name: Optional[str] = None
     total_scanned_files: Optional[int] = None
     faces: List[ImportFaceItem]
+
+class ImportPhotoMetaItem(BaseModel):
+    file_id: str
+    file_name: Optional[str] = ""
+    folder_id: Optional[str] = ""
+    folder_name: Optional[str] = ""
+    face_count: int = 0
+
+class ImportPhotosRequest(BaseModel):
+    event_name: Optional[str] = None
+    photos: List[ImportPhotoMetaItem]
 
 @app.get("/health")
 def health_check():
@@ -309,10 +324,11 @@ async def search_event(
             for m in items:
                 pid = m.get("photo_id", "")
                 purl = m.get("photo_url", "")
-                m["file_name"] = file_names_map.get(pid, pid)
+                fname = file_names_map.get(pid, pid)
+                m["file_name"] = fname
                 if "drive.google.com" in purl:
                     m["preview_url"] = drive_preview_url(pid, width=1600)
-                    m["download_url"] = drive_download_url(pid)
+                    m["download_url"] = f"/api/v1/drive/download/{pid}?name={quote(fname)}"
                 else:
                     m["preview_url"] = purl
                     m["download_url"] = purl
@@ -337,6 +353,57 @@ async def search_event(
 @app.get("/api/v1/events")
 def list_events():
     return {"events": db.list_events_summary(DB_PATH)}
+
+@app.get("/api/v1/events/{event_id}/photos")
+def list_event_photos(
+    event_id: str,
+    album: str = Query(default="ALL"),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=60, ge=1, le=200),
+):
+    data = db.get_event_all_photos(DB_PATH, event_id, album_name=album, offset=offset, limit=limit)
+    for p in data["photos"]:
+        pid = p["photo_id"]
+        fname = p.get("file_name", pid)
+        p["preview_url"] = drive_preview_url(pid, width=1600)
+        p["download_url"] = f"/api/v1/drive/download/{pid}?name={quote(fname)}"
+    return {
+        "event_id": event_id,
+        "total": data["total"],
+        "offset": offset,
+        "limit": limit,
+        "albums": data["albums"],
+        "photos": data["photos"],
+    }
+
+@app.get("/api/v1/drive/download/{file_id}")
+def download_drive_image(file_id: str, name: Optional[str] = Query(default=None)):
+    """
+    Streams the high-res image directly from Google Drive with attachment headers
+    so mobile browsers save it straight as a .jpg into the phone gallery/Downloads.
+    """
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{10,}", file_id):
+        raise HTTPException(status_code=400, detail="Invalid file ID")
+
+    api_key = os.environ.get("DRIVE_API_KEY", "").strip()
+    img_bytes = fetch_drive_image_bytes(file_id, api_key=api_key, width=2400)
+    if not img_bytes:
+        raise HTTPException(status_code=404, detail="Image unavailable")
+
+    raw_name = (name or file_id).strip()
+    stem, _ = os.path.splitext(raw_name)
+    safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "_", stem).strip("_") or file_id
+    filename = f"{safe_stem}.jpg"
+
+    return StreamingResponse(
+        io.BytesIO(img_bytes),
+        media_type="image/jpeg",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(img_bytes)),
+            "Cache-Control": "public, max-age=86400",
+        },
+    )
 
 @app.post("/api/v1/events/{event_id}/index-drive")
 def start_drive_indexing(event_id: str, req: DriveIndexRequest):
@@ -513,6 +580,30 @@ def import_embeddings(event_id: str, req: ImportEmbeddingsRequest):
         message=f"Synced {total_p} photos with faces ({total_scanned} total scanned, {total_f} faces)",
     )
     return {"status": "success", "imported": len(req.faces), "total_faces": total_f}
+
+@app.post("/api/v1/events/{event_id}/import-photos")
+def import_photos_metadata(event_id: str, req: ImportPhotosRequest):
+    if not req.photos:
+        return {"status": "success", "imported": 0}
+    event_name = (req.event_name or event_id).strip()
+    cnt = db.save_indexed_photos_metadata(
+        db_path=DB_PATH,
+        event_id=event_id,
+        event_name=event_name,
+        photos=[p.model_dump() for p in req.photos],
+    )
+    stats = db.get_event_stats_summary(DB_PATH, event_id)
+    db.upsert_event_status(
+        db_path=DB_PATH,
+        event_id=event_id,
+        event_name=event_name,
+        status="completed",
+        total_files=stats["total_scanned_files"],
+        processed_files=stats["total_scanned_files"],
+        faces_found=stats["faces_indexed"],
+        message=f"Synced {stats['total_scanned_files']} photos",
+    )
+    return {"status": "success", "imported": cnt, "total_scanned_files": stats["total_scanned_files"]}
 
 @app.get("/api/v1/events/{event_id}/stats")
 def get_stats(event_id: str):

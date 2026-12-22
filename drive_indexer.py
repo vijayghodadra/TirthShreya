@@ -414,7 +414,27 @@ def push_event_to_server(
         total_sent += len(records)
         print(f"Synced {total_sent}/{len(rows)} face embeddings -> {base}", flush=True)
 
-    return {"event_id": event_id, "synced_faces": total_sent, "server": base}
+    # Also sync full photo index metadata (so non-face photos appear in All Photos gallery)
+    all_meta = db.get_indexed_photos_for_export(db_path, event_id)
+    for i in range(0, len(all_meta), 500):
+        chunk = all_meta[i : i + 500]
+        payload = [
+            {
+                "file_id": r[0],
+                "file_name": r[1],
+                "folder_id": r[2],
+                "folder_name": r[3],
+                "face_count": r[4],
+            }
+            for r in chunk
+        ]
+        requests.post(
+            f"{base}/api/v1/events/{event_id}/import-photos",
+            json={"event_name": event_name or event_id, "photos": payload},
+            timeout=120,
+        ).raise_for_status()
+
+    return {"event_id": event_id, "synced_faces": total_sent, "synced_photos": len(all_meta), "server": base}
 
 
 def _main_cli():

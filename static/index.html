@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <title>QuickPic AI — Find Your Wedding Photos</title>
+  <title>Tirth &amp; Shreya Marriage</title>
   <style>
     :root {
       --bg: #0b0d14;
@@ -13,9 +13,6 @@
       --muted: #9aa3ba;
       --primary: #7c5cff;
       --primary-2: #e65cff;
-      --success: #22c55e;
-      --warn: #f59e0b;
-      --danger: #ef4444;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -46,46 +43,22 @@
     .brand {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
     }
     .logo {
-      width: 40px;
-      height: 40px;
-      border-radius: 12px;
+      width: 44px;
+      height: 44px;
+      border-radius: 13px;
       background: linear-gradient(135deg, var(--primary), var(--primary-2));
       display: grid;
       place-items: center;
       font-weight: 800;
-      font-size: 18px;
+      font-size: 14px;
+      letter-spacing: -0.4px;
       box-shadow: 0 8px 24px rgba(124, 92, 255, 0.35);
     }
-    .brand h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.2px; }
+    .brand h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.2px; }
     .brand p { font-size: 12px; color: var(--muted); }
-    .tabs {
-      display: flex;
-      gap: 8px;
-      background: rgba(255,255,255,0.04);
-      padding: 4px;
-      border-radius: 12px;
-      border: 1px solid var(--card-border);
-    }
-    .tab-btn {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      padding: 8px 14px;
-      border-radius: 9px;
-      cursor: pointer;
-      font-weight: 600;
-      font-size: 13px;
-      transition: 0.2s;
-    }
-    .tab-btn.active {
-      background: linear-gradient(135deg, var(--primary), var(--primary-2));
-      color: #fff;
-    }
-    .panel { display: none; }
-    .panel.active { display: block; }
     .card {
       background: var(--card);
       border: 1px solid var(--card-border);
@@ -105,7 +78,7 @@
       text-transform: uppercase;
       letter-spacing: 0.4px;
     }
-    select, input[type="text"], input[type="password"], textarea {
+    select {
       width: 100%;
       background: rgba(0, 0, 0, 0.35);
       border: 1px solid var(--card-border);
@@ -114,27 +87,9 @@
       padding: 11px 13px;
       font-size: 14px;
       outline: none;
-      margin-bottom: 12px;
-    }
-    select:focus, input:focus, textarea:focus {
-      border-color: var(--primary);
-    }
-    .event-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
       margin-bottom: 14px;
     }
-    .pill {
-      font-size: 12px;
-      padding: 5px 10px;
-      border-radius: 999px;
-      background: rgba(255,255,255,0.08);
-      border: 1px solid var(--card-border);
-      color: var(--text);
-    }
-    .pill.ok { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.35); color: #86efac; }
-    .pill.warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.35); color: #fde68a; }
+    select:focus { border-color: var(--primary); }
     .actions-row {
       display: flex;
       flex-wrap: wrap;
@@ -146,7 +101,7 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
-      padding: 11px 16px;
+      padding: 11px 18px;
       border-radius: 12px;
       border: 1px solid var(--card-border);
       background: rgba(255,255,255,0.08);
@@ -205,7 +160,7 @@
       text-align: center;
     }
     .camera-box.open { display: block; }
-    video { width: 100%; max-height: 320px; object-fit: cover; transform: scaleX(-1); }
+    video { width: 100%; max-height: 340px; object-fit: cover; transform: scaleX(-1); }
     .status-box {
       padding: 11px 14px;
       border-radius: 12px;
@@ -216,20 +171,6 @@
       display: none;
     }
     .status-box.show { display: block; }
-    .progress-bar {
-      width: 100%;
-      height: 8px;
-      background: rgba(255,255,255,0.08);
-      border-radius: 999px;
-      overflow: hidden;
-      margin-top: 8px;
-    }
-    .progress-fill {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, var(--primary), var(--primary-2));
-      transition: width 0.3s ease;
-    }
     .results-header {
       display: flex;
       flex-wrap: wrap;
@@ -311,6 +252,10 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .load-more-wrap {
+      text-align: center;
+      margin-top: 18px;
+    }
     .lightbox {
       display: none;
       position: fixed;
@@ -340,34 +285,29 @@
   <div class="container">
     <header>
       <div class="brand">
-        <div class="logo">Q</div>
+        <div class="logo">T&amp;S</div>
         <div>
-          <h1>QuickPic AI</h1>
-          <p>Instant Wedding Face Photo Finder</p>
+          <h1>Tirth &amp; Shreya Marriage</h1>
+          <p>Wedding Photo Gallery &amp; Face Finder</p>
         </div>
       </div>
     </header>
 
-    <!-- GUEST PORTAL -->
-    <section id="tab-guest" class="panel active">
+    <section class="panel active">
       <div class="card">
         <h2>1. Select Wedding / Event</h2>
-        <p class="sub">Apna event select karein, fir ek clear selfie lein — aapke saare photos turant aa jayenge.</p>
+        <p class="sub">Select the event and take a live selfie to find your photos, or browse all photos.</p>
 
         <label for="eventSelect">Event</label>
-        <select id="eventSelect" onchange="onEventChange()"></select>
+        <select id="eventSelect"></select>
 
-        <div id="eventMeta" class="event-meta"></div>
-
-        <label>2. Apni Selfie Lein (1–3 photos optional for best accuracy)</label>
+        <label>2. Take Your Selfie or Browse All Photos</label>
         <div class="actions-row">
           <button type="button" class="btn btn-primary" onclick="openCamera()">Take Live Selfie</button>
-          <button type="button" class="btn" onclick="document.getElementById('mobileCamInput').click()">Phone Camera</button>
-          <button type="button" class="btn" onclick="document.getElementById('galleryInput').click()">Upload From Gallery</button>
+          <button type="button" class="btn" onclick="loadAllPhotos(true, true)">All Photos</button>
         </div>
 
         <input id="mobileCamInput" class="hidden-input" type="file" accept="image/*" capture="user" onchange="handleFiles(this.files)" />
-        <input id="galleryInput" class="hidden-input" type="file" accept="image/*" multiple onchange="handleFiles(this.files)" />
 
         <div id="cameraBox" class="camera-box">
           <video id="camVideo" autoplay playsinline muted></video>
@@ -389,7 +329,7 @@
       <div id="resultsCard" class="card" style="display: none;">
         <div class="results-header">
           <div>
-            <h2 id="resultsTitle">Your Matched Photos</h2>
+            <h2 id="resultsTitle">Your Photos</h2>
             <p id="resultsSub" class="sub" style="margin-bottom: 0;"></p>
           </div>
           <div style="display:flex; gap:8px; align-items:center;">
@@ -398,15 +338,18 @@
         </div>
         <div id="albumFilters" class="filter-pills"></div>
         <div id="gallery" class="gallery"></div>
+        <div id="loadMoreWrap" class="load-more-wrap" style="display:none;">
+          <button id="loadMoreBtn" type="button" class="btn" onclick="loadMoreAllPhotos()">Load More Photos</button>
+        </div>
       </div>
     </section>
   </div>
 
   <!-- LIGHTBOX -->
   <div id="lightbox" class="lightbox" onclick="closeLightbox(event)">
-    <img id="lightboxImg" src="" alt="Matched Wedding Photo" />
+    <img id="lightboxImg" src="" alt="Wedding Photo" />
     <div style="display:flex; gap:10px;">
-      <a id="lightboxDownload" class="btn btn-primary" href="#" target="_blank" rel="noopener">Download HD</a>
+      <a id="lightboxDownload" class="btn btn-primary" href="#" download>Download Photo</a>
       <button type="button" class="btn" onclick="closeLightbox()">Close</button>
     </div>
   </div>
@@ -420,6 +363,14 @@
     let showingReview = false;
     let selectedAlbum = 'ALL';
 
+    // All Photos gallery state
+    let galleryMode = 'search'; // 'search' | 'all'
+    let allPhotosList = [];
+    let allAlbumsList = [];
+    let allPhotosTotal = 0;
+    let allPhotosOffset = 0;
+    const ALL_PAGE_SIZE = 60;
+
     async function loadEvents() {
       const sel = document.getElementById('eventSelect');
       try {
@@ -429,8 +380,7 @@
         sel.innerHTML = '';
 
         if (!eventsCache.length) {
-          sel.innerHTML = '<option value="wedding_2026">No indexed events yet</option>';
-          document.getElementById('eventMeta').innerHTML = '<span class="pill warn">0 Photos Indexed</span>';
+          sel.innerHTML = '<option value="wedding_2026">Tirth & Shreya</option>';
           return;
         }
 
@@ -440,34 +390,16 @@
         eventsCache.forEach(ev => {
           const opt = document.createElement('option');
           opt.value = ev.event_id;
-          const totalScanned = ev.total_files || ev.photos_indexed;
-          opt.textContent = `${ev.event_name} (${totalScanned} photos scanned · ${ev.photos_indexed} with faces)`;
+          opt.textContent = ev.event_name || ev.event_id;
           sel.appendChild(opt);
         });
 
         if (queryEvent && eventsCache.some(e => e.event_id === queryEvent)) {
           sel.value = queryEvent;
         }
-        onEventChange();
       } catch (err) {
-        sel.innerHTML = '<option value="">Failed to load events</option>';
+        sel.innerHTML = '<option value="wedding_2026">Tirth & Shreya</option>';
       }
-    }
-
-    function onEventChange() {
-      const eid = document.getElementById('eventSelect').value;
-      const ev = eventsCache.find(e => e.event_id === eid);
-      const meta = document.getElementById('eventMeta');
-      if (!ev) {
-        meta.innerHTML = '';
-        return;
-      }
-      const totalScanned = ev.total_files || ev.photos_indexed;
-      meta.innerHTML = `
-        <span class="pill ok">${totalScanned} Photos Scanned</span>
-        <span class="pill">${ev.photos_indexed} With Faces</span>
-        <span class="pill">${ev.faces_indexed} Face Vectors</span>
-      `;
     }
 
     function handleFiles(fileList) {
@@ -548,10 +480,11 @@
       const eventId = document.getElementById('eventSelect').value;
       if (!eventId || selfieFiles.length === 0) return;
 
+      galleryMode = 'search';
       const btn = document.getElementById('searchBtn');
       btn.disabled = true;
       btn.textContent = 'Scanning Your Face...';
-      showGuestStatus('Matching your selfie against indexed wedding photos...');
+      showGuestStatus('Searching for your face in the wedding album...');
 
       const form = new FormData();
       selfieFiles.forEach(f => form.append('selfies', f));
@@ -566,11 +499,11 @@
         const data = await res.json();
 
         if (data.status === 'no_face_detected') {
-          showGuestStatus('Selfie me face clearly detect nahi hua. Please clear front-facing selfie lein.');
+          showGuestStatus('No face detected in your selfie. Please take a clear front-facing selfie.');
           return;
         }
         if (data.status === 'no_event_photos') {
-          showGuestStatus('Is event me abhi photos index nahi hui hain.');
+          showGuestStatus('No photos have been indexed for this event yet.');
           return;
         }
 
@@ -579,7 +512,7 @@
         showingReview = false;
         selectedAlbum = 'ALL';
 
-        showGuestStatus(`Scan complete! Scanned ${data.scanned_faces} faces -> Found ${matchedPhotos.length} exact matches.`);
+        showGuestStatus(`Scan complete! Found ${matchedPhotos.length} matching photos.`);
         renderResults();
       } catch (err) {
         showGuestStatus('Search failed: ' + err.message);
@@ -587,6 +520,70 @@
         btn.disabled = selfieFiles.length === 0;
         btn.textContent = 'Find My Photos';
       }
+    }
+
+    async function loadAllPhotos(reset = true, resetAlbum = false) {
+      const eventId = document.getElementById('eventSelect').value;
+      if (!eventId) return;
+
+      galleryMode = 'all';
+      if (reset) {
+        allPhotosList = [];
+        allPhotosOffset = 0;
+        if (resetAlbum) selectedAlbum = 'ALL';
+      }
+
+      showGuestStatus('Loading wedding photo gallery...');
+      try {
+        const url = `/api/v1/events/${encodeURIComponent(eventId)}/photos?album=${encodeURIComponent(selectedAlbum)}&offset=${allPhotosOffset}&limit=${ALL_PAGE_SIZE}`;
+        const res = await fetch(url);
+        const data = await res.json();
+
+        allPhotosList = reset ? (data.photos || []) : [...allPhotosList, ...(data.photos || [])];
+        allPhotosTotal = data.total || allPhotosList.length;
+        allAlbumsList = data.albums || [];
+        allPhotosOffset = allPhotosList.length;
+
+        showGuestStatus(`Showing ${allPhotosList.length} of ${allPhotosTotal} wedding photos.`);
+        renderAllPhotosGallery();
+      } catch (err) {
+        showGuestStatus('Failed to load photos: ' + err.message);
+      }
+    }
+
+    function loadMoreAllPhotos() {
+      loadAllPhotos(false);
+    }
+
+    function renderAllPhotosGallery() {
+      const card = document.getElementById('resultsCard');
+      card.style.display = 'block';
+      document.getElementById('toggleReviewBtn').style.display = 'none';
+
+      document.getElementById('resultsTitle').textContent = `All Photos (${allPhotosTotal})`;
+      document.getElementById('resultsSub').textContent = 'Tap any photo to view fullscreen or save directly to your phone.';
+
+      const filterWrap = document.getElementById('albumFilters');
+      filterWrap.innerHTML = '';
+      if (allAlbumsList.length > 1) {
+        ['ALL', ...allAlbumsList].forEach(a => {
+          const btn = document.createElement('button');
+          btn.className = 'filter-pill' + (selectedAlbum === a ? ' active' : '');
+          btn.textContent = a === 'ALL' ? 'All Folders' : a;
+          btn.onclick = () => {
+            selectedAlbum = a;
+            allPhotosList = [];
+            allPhotosOffset = 0;
+            loadAllPhotos(true, false);
+          };
+          filterWrap.appendChild(btn);
+        });
+      }
+
+      renderPhotoCards(allPhotosList, false);
+
+      const moreWrap = document.getElementById('loadMoreWrap');
+      moreWrap.style.display = allPhotosList.length < allPhotosTotal ? 'block' : 'none';
     }
 
     function toggleReview() {
@@ -597,12 +594,13 @@
     function renderResults() {
       const card = document.getElementById('resultsCard');
       card.style.display = 'block';
+      document.getElementById('loadMoreWrap').style.display = 'none';
 
       const list = showingReview ? [...matchedPhotos, ...reviewPhotos] : matchedPhotos;
       document.getElementById('resultsTitle').textContent = `Your Photos (${list.length})`;
       document.getElementById('resultsSub').textContent = matchedPhotos.length
-        ? 'Tap any photo for fullscreen or Download HD.'
-        : 'Exact match nahi mila — try a clearer selfie or check Maybe You.';
+        ? 'Tap any photo to view fullscreen or save directly to your phone.'
+        : 'No exact match found — please try a clearer selfie or check Maybe You.';
 
       const revBtn = document.getElementById('toggleReviewBtn');
       if (reviewPhotos.length > 0) {
@@ -612,7 +610,6 @@
         revBtn.style.display = 'none';
       }
 
-      // Build folder filter pills
       const albums = ['ALL', ...new Set(list.map(p => p.album_name).filter(Boolean))];
       const filterWrap = document.getElementById('albumFilters');
       filterWrap.innerHTML = '';
@@ -627,36 +624,47 @@
       }
 
       const filtered = selectedAlbum === 'ALL' ? list : list.filter(p => p.album_name === selectedAlbum);
+      renderPhotoCards(filtered, true);
+    }
+
+    function renderPhotoCards(items, showMatchScore) {
       const gal = document.getElementById('gallery');
       gal.innerHTML = '';
 
-      if (!filtered.length) {
-        gal.innerHTML = '<p class="sub">No matching photos found in this selection.</p>';
+      if (!items.length) {
+        gal.innerHTML = '<p class="sub">No photos found in this selection.</p>';
         return;
       }
 
-      filtered.forEach(p => {
+      items.forEach(p => {
         const preview = p.preview_url || p.photo_url;
         const download = p.download_url || p.photo_url;
+        const fname = (p.file_name || 'wedding_photo.jpg').replace(/\.cr3$/i, '.jpg');
+        const safePreview = preview.replace(/'/g, "\\'");
+        const safeDownload = download.replace(/'/g, "\\'");
+        const safeName = fname.replace(/'/g, "\\'");
+
         const item = document.createElement('div');
         item.className = 'photo-card';
         item.innerHTML = `
-          <div class="photo-wrap" onclick="openLightbox('${preview.replace(/'/g, "\\'")}', '${download.replace(/'/g, "\\'")}')">
-            <img src="${preview}" loading="lazy" alt="${p.file_name || 'Wedding Photo'}" />
-            <span class="score-badge">${p.match_percentage || 0}% match</span>
+          <div class="photo-wrap" onclick="openLightbox('${safePreview}', '${safeDownload}', '${safeName}')">
+            <img src="${preview}" loading="lazy" alt="${fname}" />
+            ${showMatchScore ? `<span class="score-badge">${p.match_percentage || 0}% match</span>` : ''}
           </div>
           <div class="photo-foot">
             <span class="album-tag" title="${p.album_name || ''}">${p.album_name || 'Wedding'}</span>
-            <a class="btn btn-sm" href="${download}" target="_blank" rel="noopener">HD</a>
+            <a class="btn btn-sm" href="${download}" download="${fname}" onclick="event.stopPropagation()">Save</a>
           </div>
         `;
         gal.appendChild(item);
       });
     }
 
-    function openLightbox(previewUrl, downloadUrl) {
+    function openLightbox(previewUrl, downloadUrl, fileName) {
       document.getElementById('lightboxImg').src = previewUrl;
-      document.getElementById('lightboxDownload').href = downloadUrl;
+      const dl = document.getElementById('lightboxDownload');
+      dl.href = downloadUrl;
+      dl.setAttribute('download', fileName || 'wedding_photo.jpg');
       document.getElementById('lightbox').classList.add('open');
     }
 
