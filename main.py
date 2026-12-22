@@ -1,44 +1,39 @@
 import os
 import json
-import sqlite3
 import base64
+import threading
 from typing import List, Optional, Dict, Any, Union
 from fastapi import FastAPI, HTTPException, status, File, UploadFile, Form
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import uvicorn
 import numpy as np
 
+import db
 from face_engine import FaceRecognitionEngine
+from drive_indexer import (
+    index_drive_folders,
+    parse_folder_links,
+    drive_download_url,
+    drive_preview_url,
+)
 
 # Storage & DB setup
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 UPLOADS_DIR = os.path.join(DATA_DIR, "uploads")
+STATIC_DIR = os.path.join(BASE_DIR, "static")
 os.makedirs(UPLOADS_DIR, exist_ok=True)
+os.makedirs(STATIC_DIR, exist_ok=True)
 DB_PATH = os.path.join(DATA_DIR, "quickpic_faces.db")
 
+_active_index_jobs: Dict[str, Dict[str, Any]] = {}
+_jobs_lock = threading.Lock()
+
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS face_embeddings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            event_id TEXT NOT NULL,
-            photo_id TEXT NOT NULL,
-            album_id TEXT,
-            album_name TEXT,
-            photo_url TEXT NOT NULL,
-            face_index INTEGER NOT NULL,
-            bbox TEXT,
-            embedding BLOB NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_event_id ON face_embeddings (event_id)')
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_photo_id ON face_embeddings (photo_id)')
-    conn.commit()
-    conn.close()
+    db.init_db(DB_PATH)
 
 init_db()
 
@@ -60,14 +55,25 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
 @app.get("/")
 def root():
+    index_file = os.path.join(STATIC_DIR, "index.html")
+    if os.path.exists(index_file):
+        return FileResponse(index_file)
+    return api_info()
+
+@app.get("/api/info")
+def api_info():
     return {
         "status": "online",
         "service": "QuickPic ArcFace Face Recognition API",
         "model": f"InsightFace {MODEL_NAME} (ArcFace 512-dim)",
         "accuracy": "~99.5% LFW",
         "memory_profile": "512MB RAM friendly",
+        "database": "Supabase PostgreSQL" if db.is_postgres() else "SQLite (Local/Ephemeral)",
+        "drive_api_configured": bool(os.environ.get("DRIVE_API_KEY", "").strip()),
         "health_check": "/health"
     }
 
@@ -85,14 +91,34 @@ class MatchRequest(BaseModel):
     threshold: Optional[float] = Field(default=0.45, ge=0.0, le=1.0)
     review_threshold: Optional[float] = Field(default=0.38, ge=0.0, le=1.0)
 
+class DriveIndexRequest(BaseModel):
+    event_name: Optional[str] = None
+    folder_links: Union[List[str], str]
+    drive_api_key: Optional[str] = None
+    workers: int = Field(default=4, ge=1, le=8)
+
+class ImportFaceItem(BaseModel):
+    photo_id: str
+    file_name: Optional[str] = ""
+    album_id: Optional[str] = ""
+    album_name: Optional[str] = ""
+    photo_url: str
+    face_index: int = 0
+    bbox: List[int] = []
+    embedding: List[float]
+
+class ImportEmbeddingsRequest(BaseModel):
+    event_name: Optional[str] = None
+    faces: List[ImportFaceItem]
+
 @app.get("/health")
 def health_check():
     return {
         "status": "healthy",
         "service": "QuickPic-ArcFace-AI-Engine",
-        "model": "InsightFace buffalo_l (ResNet50 + SCRFD)",
+        "model": f"InsightFace {MODEL_NAME} (ArcFace + SCRFD)",
         "embedding_dim": 512,
-        "accuracy": "~99.8% LFW",
+        "accuracy": "~99.5% LFW",
     }
 
 @app.post("/api/v1/faces/detect-and-embed")
@@ -187,22 +213,16 @@ async def index_event_photo(
         else:
             raise HTTPException(status_code=400, detail="Either file upload or local_path is required")
 
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM face_embeddings WHERE event_id = ? AND photo_id = ?", (event_id, photo_id))
-
-        indexed_count = 0
-        for idx, f in enumerate(result["faces"]):
-            emb_bytes = np.array(f["embedding"], dtype=np.float32).tobytes()
-            cursor.execute('''
-                INSERT INTO face_embeddings 
-                (event_id, photo_id, album_id, album_name, photo_url, face_index, bbox, embedding)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (event_id, photo_id, album_id, album_name, final_url, idx, json.dumps(f["bbox"]), emb_bytes))
-            indexed_count += 1
-
-        conn.commit()
-        conn.close()
+        indexed_count = db.save_photo_faces(
+            db_path=DB_PATH,
+            event_id=event_id,
+            photo_id=photo_id,
+            photo_url=final_url,
+            faces=result["faces"],
+            album_id=album_id,
+            album_name=album_name,
+            track_in_indexed_photos=False,
+        )
 
         return {
             "status": "success",
@@ -251,28 +271,22 @@ async def search_event(
                 "message": "No face detected in selfie image. Please retake with frontal face and good lighting."
             }
 
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute('''
-            SELECT photo_id, album_id, album_name, photo_url, embedding 
-            FROM face_embeddings 
-            WHERE event_id = ?
-        ''', (event_id,))
-        rows = cursor.fetchall()
-        conn.close()
+        rows = db.get_event_faces_for_search(DB_PATH, event_id)
 
         if not rows:
             return {
                 "status": "no_event_photos",
                 "matched_photos": [],
                 "review_photos": [],
-                "message": "No photos have been uploaded for this event yet."
+                "message": "No photos have been indexed for this event yet."
             }
 
         # Build group photos structure for engine
         photo_dict: Dict[str, Dict[str, Any]] = {}
-        for photo_id, album_id, album_name, photo_url, emb_blob in rows:
+        file_names_map: Dict[str, str] = {}
+        for photo_id, album_id, album_name, photo_url, emb_blob, file_name in rows:
             if photo_id not in photo_dict:
+                file_names_map[photo_id] = file_name or photo_id
                 photo_dict[photo_id] = {
                     "photo_id": photo_id,
                     "album_id": album_id,
@@ -290,36 +304,221 @@ async def search_event(
             review_threshold=review_threshold,
         )
 
+        def _enrich(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            for m in items:
+                pid = m.get("photo_id", "")
+                purl = m.get("photo_url", "")
+                m["file_name"] = file_names_map.get(pid, pid)
+                if "drive.google.com" in purl:
+                    m["preview_url"] = drive_preview_url(pid, width=1600)
+                    m["download_url"] = drive_download_url(pid)
+                else:
+                    m["preview_url"] = purl
+                    m["download_url"] = purl
+            return items
+
+        high = _enrich(results["high_confidence"])
+        review = _enrich(results["review"])
+
         return {
             "status": "success",
             "event_id": event_id,
             "scanned_faces": len(rows),
             "selfies_count": len(selfie_embeddings),
-            "matched_count": len(results["high_confidence"]),
-            "review_count": len(results["review"]),
-            "matched_photos": results["high_confidence"],
-            "review_photos": results["review"],
+            "matched_count": len(high),
+            "review_count": len(review),
+            "matched_photos": high,
+            "review_photos": review,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/api/v1/events")
+def list_events():
+    return {"events": db.list_events_summary(DB_PATH)}
+
+@app.post("/api/v1/events/{event_id}/index-drive")
+def start_drive_indexing(event_id: str, req: DriveIndexRequest):
+    api_key = (req.drive_api_key or os.environ.get("DRIVE_API_KEY", "")).strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Google Drive API key is required. Pass drive_api_key or set DRIVE_API_KEY env var on server.",
+        )
+
+    folder_ids = parse_folder_links(req.folder_links)
+    if not folder_ids:
+        raise HTTPException(status_code=400, detail="No valid Google Drive folder links found.")
+
+    with _jobs_lock:
+        existing = _active_index_jobs.get(event_id)
+        if existing and existing.get("status") in {"listing", "indexing"}:
+            return {"status": "already_running", "event_id": event_id, "job": existing}
+        _active_index_jobs[event_id] = {
+            "status": "listing",
+            "total_files": 0,
+            "processed_files": 0,
+            "faces_found": 0,
+            "message": f"Starting scan across {len(folder_ids)} Drive folder(s)...",
+        }
+
+    event_name = (req.event_name or event_id).strip()
+    db.upsert_event_status(
+        db_path=DB_PATH,
+        event_id=event_id,
+        event_name=event_name,
+        drive_links=folder_ids,
+        status="listing",
+        message="Scanning Google Drive folders...",
+    )
+
+    def _run_bg():
+        def _progress(info: Dict[str, Any]):
+            with _jobs_lock:
+                _active_index_jobs[event_id] = info
+            try:
+                db.upsert_event_status(
+                    db_path=DB_PATH,
+                    event_id=event_id,
+                    event_name=event_name,
+                    status=info.get("status", "indexing"),
+                    total_files=info.get("total_files", 0),
+                    processed_files=info.get("processed_files", 0),
+                    faces_found=info.get("faces_found", 0),
+                    message=info.get("message", ""),
+                )
+            except Exception:
+                pass
+
+        try:
+            index_drive_folders(
+                engine=engine,
+                db_path=DB_PATH,
+                event_id=event_id,
+                folder_links=folder_ids,
+                api_key=api_key,
+                event_name=event_name,
+                workers=req.workers,
+                progress_cb=_progress,
+            )
+        except Exception as exc:
+            _progress({
+                "status": "error",
+                "message": f"Indexing error: {str(exc)}",
+                "total_files": 0,
+                "processed_files": 0,
+                "faces_found": 0,
+            })
+
+    threading.Thread(target=_run_bg, daemon=True).start()
+    return {
+        "status": "started",
+        "event_id": event_id,
+        "event_name": event_name,
+        "folder_count": len(folder_ids),
+    }
+
+@app.get("/api/v1/events/{event_id}/index-status")
+def get_drive_index_status(event_id: str):
+    with _jobs_lock:
+        live = _active_index_jobs.get(event_id)
+
+    row = db.get_event_status_row(DB_PATH, event_id)
+    stats = db.get_event_stats_summary(DB_PATH, event_id)
+    db_photos = stats["photos_indexed"]
+    db_faces = stats["faces_indexed"]
+    indexed_files = stats["total_scanned_files"]
+
+    if live:
+        return {
+            **live,
+            "event_id": event_id,
+            "event_name": row[0] if row else event_id,
+            "db_photos_with_faces": db_photos,
+            "db_faces": db_faces,
+            "db_indexed_files": indexed_files,
+        }
+    if row:
+        return {
+            "event_id": event_id,
+            "event_name": row[0],
+            "status": row[1],
+            "total_files": row[2] or 0,
+            "processed_files": row[3] or 0,
+            "faces_found": row[4] or db_faces,
+            "message": row[5] or "",
+            "updated_at": str(row[6]) if row[6] is not None else None,
+            "db_photos_with_faces": db_photos,
+            "db_faces": db_faces,
+            "db_indexed_files": indexed_files,
+        }
+    return {
+        "event_id": event_id,
+        "status": "idle",
+        "total_files": 0,
+        "processed_files": 0,
+        "faces_found": db_faces,
+        "db_photos_with_faces": db_photos,
+        "db_faces": db_faces,
+        "db_indexed_files": indexed_files,
+        "message": "No Drive indexing run yet.",
+    }
+
+@app.post("/api/v1/events/{event_id}/import-embeddings")
+def import_embeddings(event_id: str, req: ImportEmbeddingsRequest):
+    """
+    Imports pre-extracted 512-dim embeddings (from fast PC Drive indexer) without sending images.
+    """
+    if not req.faces:
+        return {"status": "success", "imported": 0}
+
+    grouped: Dict[str, Dict[str, Any]] = {}
+    for item in req.faces:
+        pid = item.photo_id
+        if pid not in grouped:
+            grouped[pid] = {
+                "photo_id": pid,
+                "file_name": item.file_name or pid,
+                "album_id": item.album_id or "",
+                "album_name": item.album_name or "",
+                "photo_url": item.photo_url,
+                "faces": [],
+            }
+        grouped[pid]["faces"].append({
+            "face_index": item.face_index,
+            "bbox": item.bbox,
+            "embedding": item.embedding,
+        })
+
+    event_name = (req.event_name or event_id).strip()
+    db.save_photo_faces_batch(
+        db_path=DB_PATH,
+        event_id=event_id,
+        event_name=event_name,
+        items=list(grouped.values()),
+    )
+    stats = db.get_event_stats_summary(DB_PATH, event_id)
+    total_p = stats["photos_indexed"]
+    total_f = stats["faces_indexed"]
+    db.upsert_event_status(
+        db_path=DB_PATH,
+        event_id=event_id,
+        event_name=event_name,
+        status="completed",
+        total_files=total_p,
+        processed_files=total_p,
+        faces_found=total_f,
+        message=f"Synced {total_p} photos ({total_f} faces)",
+    )
+    return {"status": "success", "imported": len(req.faces), "total_faces": total_f}
+
 @app.get("/api/v1/events/{event_id}/stats")
 def get_stats(event_id: str):
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute("SELECT COUNT(DISTINCT photo_id), COUNT(*) FROM face_embeddings WHERE event_id = ?", (event_id,))
-    photos, faces = c.fetchone()
-    conn.close()
-    return {"event_id": event_id, "photos_indexed": photos or 0, "faces_indexed": faces or 0}
+    return db.get_event_stats_summary(DB_PATH, event_id)
 
 @app.delete("/api/v1/events/{event_id}")
 def clear_event(event_id: str):
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute("DELETE FROM face_embeddings WHERE event_id = ?", (event_id,))
-    deleted = c.rowcount
-    conn.commit()
-    conn.close()
+    deleted = db.delete_event_data(DB_PATH, event_id)
     return {"status": "success", "deleted_faces": deleted}
 
 if __name__ == "__main__":

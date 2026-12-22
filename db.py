@@ -1,0 +1,478 @@
+import os
+import json
+import sqlite3
+from typing import List, Dict, Any, Optional, Set, Tuple
+
+import numpy as np
+
+try:
+    import psycopg2
+    from psycopg2.extras import execute_values
+except ImportError:
+    psycopg2 = None
+    execute_values = None
+
+
+def get_database_url() -> str:
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    return url
+
+
+def is_postgres() -> bool:
+    return bool(get_database_url())
+
+
+def get_conn(db_path: str):
+    db_url = get_database_url()
+    if db_url:
+        if psycopg2 is None:
+            raise RuntimeError("psycopg2-binary is required when DATABASE_URL is set")
+        if "sslmode=" in db_url:
+            return psycopg2.connect(db_url)
+        return psycopg2.connect(db_url, sslmode="require")
+    return sqlite3.connect(db_path, check_same_thread=False)
+
+
+def _ph() -> str:
+    return "%s" if is_postgres() else "?"
+
+
+def init_db(db_path: str) -> None:
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    pg = is_postgres()
+
+    id_col = "SERIAL PRIMARY KEY" if pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    blob_col = "BYTEA" if pg else "BLOB"
+
+    cur.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS face_embeddings (
+            id {id_col},
+            event_id TEXT NOT NULL,
+            photo_id TEXT NOT NULL,
+            album_id TEXT,
+            album_name TEXT,
+            photo_url TEXT NOT NULL,
+            face_index INTEGER NOT NULL,
+            bbox TEXT,
+            embedding {blob_col} NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS indexed_photos (
+            event_id TEXT NOT NULL,
+            file_id TEXT NOT NULL,
+            file_name TEXT,
+            folder_id TEXT,
+            folder_name TEXT,
+            face_count INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (event_id, file_id)
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS events (
+            event_id TEXT PRIMARY KEY,
+            event_name TEXT NOT NULL,
+            drive_links_json TEXT,
+            status TEXT DEFAULT 'ready',
+            total_files INTEGER DEFAULT 0,
+            processed_files INTEGER DEFAULT 0,
+            faces_found INTEGER DEFAULT 0,
+            message TEXT DEFAULT '',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_event_id ON face_embeddings (event_id)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_photo_id ON face_embeddings (photo_id)")
+    conn.commit()
+    conn.close()
+
+
+def get_indexed_file_ids(db_path: str, event_id: str) -> Set[str]:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    cur.execute(f"SELECT file_id FROM indexed_photos WHERE event_id = {p}", (event_id,))
+    ids = {row[0] for row in cur.fetchall()}
+    conn.close()
+    return ids
+
+
+def save_photo_faces(
+    db_path: str,
+    event_id: str,
+    photo_id: str,
+    photo_url: str,
+    faces: List[Dict[str, Any]],
+    album_id: str = "",
+    album_name: str = "",
+    file_name: Optional[str] = None,
+    track_in_indexed_photos: bool = True,
+) -> int:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+
+    cur.execute(
+        f"DELETE FROM face_embeddings WHERE event_id = {p} AND photo_id = {p}",
+        (event_id, photo_id),
+    )
+
+    inserted = 0
+    for idx, f in enumerate(faces):
+        emb_bytes = np.array(f["embedding"], dtype=np.float32).tobytes()
+        if is_postgres():
+            emb_param: Any = psycopg2.Binary(emb_bytes)
+        else:
+            emb_param = emb_bytes
+        cur.execute(
+            f"""
+            INSERT INTO face_embeddings
+            (event_id, photo_id, album_id, album_name, photo_url, face_index, bbox, embedding)
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+            """,
+            (
+                event_id,
+                photo_id,
+                album_id,
+                album_name,
+                photo_url,
+                idx,
+                json.dumps(f.get("bbox", [])),
+                emb_param,
+            ),
+        )
+        inserted += 1
+
+    if track_in_indexed_photos:
+        cur.execute(
+            f"""
+            INSERT INTO indexed_photos
+            (event_id, file_id, file_name, folder_id, folder_name, face_count)
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p})
+            ON CONFLICT (event_id, file_id) DO UPDATE SET
+                file_name = EXCLUDED.file_name,
+                folder_id = EXCLUDED.folder_id,
+                folder_name = EXCLUDED.folder_name,
+                face_count = EXCLUDED.face_count
+            """,
+            (event_id, photo_id, file_name or photo_id, album_id, album_name, len(faces)),
+        )
+
+    conn.commit()
+    conn.close()
+    return inserted
+
+
+def save_photo_faces_batch(
+    db_path: str,
+    event_id: str,
+    event_name: str,
+    items: List[Dict[str, Any]],
+) -> Tuple[int, int]:
+    """
+    Fast transactional batch write used by Drive indexer flush and /import-embeddings.
+    Each item expects: photo_id, file_name, album_id, album_name, photo_url, faces (list of {bbox, embedding, face_index?}).
+    """
+    if not items:
+        return 0, 0
+
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    pg = is_postgres()
+
+    cur.execute(
+        f"""
+        INSERT INTO events (event_id, event_name, status, message, updated_at)
+        VALUES ({p}, {p}, 'completed', 'Synced embeddings', CURRENT_TIMESTAMP)
+        ON CONFLICT (event_id) DO UPDATE SET
+            event_name = EXCLUDED.event_name,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (event_id, event_name or event_id),
+    )
+
+    photo_ids = [it["photo_id"] for it in items]
+    if pg:
+        cur.execute(
+            "DELETE FROM face_embeddings WHERE event_id = %s AND photo_id = ANY(%s)",
+            (event_id, photo_ids),
+        )
+    else:
+        placeholders = ",".join("?" for _ in photo_ids)
+        cur.execute(
+            f"DELETE FROM face_embeddings WHERE event_id = ? AND photo_id IN ({placeholders})",
+            [event_id, *photo_ids],
+        )
+
+    face_rows = []
+    indexed_rows = []
+    for it in items:
+        pid = it["photo_id"]
+        aid = it.get("album_id") or ""
+        aname = it.get("album_name") or ""
+        purl = it["photo_url"]
+        fname = it.get("file_name") or pid
+        faces = it.get("faces", [])
+
+        for idx, f in enumerate(faces):
+            emb_bytes = np.array(f["embedding"], dtype=np.float32).tobytes()
+            emb_val: Any = psycopg2.Binary(emb_bytes) if pg else emb_bytes
+            face_rows.append(
+                (
+                    event_id,
+                    pid,
+                    aid,
+                    aname,
+                    purl,
+                    f.get("face_index", idx),
+                    json.dumps(f.get("bbox", [])),
+                    emb_val,
+                )
+            )
+        indexed_rows.append((event_id, pid, fname, aid, aname, len(faces)))
+
+    if face_rows:
+        if pg and execute_values is not None:
+            execute_values(
+                cur,
+                """
+                INSERT INTO face_embeddings
+                (event_id, photo_id, album_id, album_name, photo_url, face_index, bbox, embedding)
+                VALUES %s
+                """,
+                face_rows,
+            )
+        else:
+            cur.executemany(
+                f"""
+                INSERT INTO face_embeddings
+                (event_id, photo_id, album_id, album_name, photo_url, face_index, bbox, embedding)
+                VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+                """,
+                face_rows,
+            )
+
+    if indexed_rows:
+        if pg and execute_values is not None:
+            execute_values(
+                cur,
+                """
+                INSERT INTO indexed_photos
+                (event_id, file_id, file_name, folder_id, folder_name, face_count)
+                VALUES %s
+                ON CONFLICT (event_id, file_id) DO UPDATE SET
+                    file_name = EXCLUDED.file_name,
+                    folder_id = EXCLUDED.folder_id,
+                    folder_name = EXCLUDED.folder_name,
+                    face_count = EXCLUDED.face_count
+                """,
+                indexed_rows,
+            )
+        else:
+            cur.executemany(
+                f"""
+                INSERT INTO indexed_photos
+                (event_id, file_id, file_name, folder_id, folder_name, face_count)
+                VALUES ({p}, {p}, {p}, {p}, {p}, {p})
+                ON CONFLICT (event_id, file_id) DO UPDATE SET
+                    file_name = EXCLUDED.file_name,
+                    folder_id = EXCLUDED.folder_id,
+                    folder_name = EXCLUDED.folder_name,
+                    face_count = EXCLUDED.face_count
+                """,
+                indexed_rows,
+            )
+
+    conn.commit()
+    conn.close()
+    return len(indexed_rows), len(face_rows)
+
+
+def upsert_event_status(
+    db_path: str,
+    event_id: str,
+    event_name: Optional[str] = None,
+    drive_links: Optional[List[str]] = None,
+    status: str = "ready",
+    total_files: Optional[int] = None,
+    processed_files: Optional[int] = None,
+    faces_found: Optional[int] = None,
+    message: str = "",
+) -> None:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+
+    cur.execute(
+        f"""
+        INSERT INTO events (event_id, event_name, drive_links_json, status, total_files, processed_files, faces_found, message, updated_at)
+        VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, CURRENT_TIMESTAMP)
+        ON CONFLICT (event_id) DO UPDATE SET
+            event_name = COALESCE({p}, events.event_name),
+            drive_links_json = COALESCE({p}, events.drive_links_json),
+            status = EXCLUDED.status,
+            total_files = COALESCE({p}, events.total_files),
+            processed_files = COALESCE({p}, events.processed_files),
+            faces_found = COALESCE({p}, events.faces_found),
+            message = EXCLUDED.message,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (
+            event_id,
+            event_name or event_id,
+            json.dumps(drive_links) if drive_links is not None else None,
+            status,
+            total_files or 0,
+            processed_files or 0,
+            faces_found or 0,
+            message,
+            event_name,
+            json.dumps(drive_links) if drive_links is not None else None,
+            total_files,
+            processed_files,
+            faces_found,
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_event_faces_for_search(db_path: str, event_id: str) -> List[Tuple[str, str, str, str, bytes, str]]:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    cur.execute(
+        f"""
+        SELECT f.photo_id, f.album_id, f.album_name, f.photo_url, f.embedding,
+               COALESCE(p.file_name, f.photo_id)
+        FROM face_embeddings f
+        LEFT JOIN indexed_photos p ON f.event_id = p.event_id AND f.photo_id = p.file_id
+        WHERE f.event_id = {p}
+        """,
+        (event_id,),
+    )
+    rows = cur.fetchall()
+    conn.close()
+    return [(r[0], r[1] or "", r[2] or "", r[3], bytes(r[4]), r[5] or r[0]) for r in rows]
+
+
+def get_faces_for_export(db_path: str, event_id: str) -> List[Tuple[str, str, str, str, int, str, bytes, str]]:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    cur.execute(
+        f"""
+        SELECT f.photo_id, f.album_id, f.album_name, f.photo_url, f.face_index, f.bbox, f.embedding,
+               COALESCE(p.file_name, f.photo_id)
+        FROM face_embeddings f
+        LEFT JOIN indexed_photos p ON f.event_id = p.event_id AND f.photo_id = p.file_id
+        WHERE f.event_id = {p}
+        """,
+        (event_id,),
+    )
+    rows = cur.fetchall()
+    conn.close()
+    return [(r[0], r[1] or "", r[2] or "", r[3], r[4], r[5] or "[]", bytes(r[6]), r[7] or r[0]) for r in rows]
+
+
+def list_events_summary(db_path: str) -> List[Dict[str, Any]]:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT e.event_id, e.event_name, e.status, e.total_files, e.processed_files, e.message, e.updated_at,
+               (SELECT COUNT(DISTINCT photo_id) FROM face_embeddings f WHERE f.event_id = e.event_id) as photos_with_faces,
+               (SELECT COUNT(*) FROM face_embeddings f WHERE f.event_id = e.event_id) as total_faces
+        FROM events e
+        ORDER BY e.updated_at DESC
+        """
+    )
+    events_map: Dict[str, Dict[str, Any]] = {}
+    for eid, ename, st, total_f, proc_f, msg, upd, p_faces, t_faces in cur.fetchall():
+        events_map[eid] = {
+            "event_id": eid,
+            "event_name": ename,
+            "status": st,
+            "total_files": total_f or p_faces or 0,
+            "processed_files": proc_f or p_faces or 0,
+            "photos_indexed": p_faces or 0,
+            "faces_indexed": t_faces or 0,
+            "message": msg or "",
+            "updated_at": str(upd) if upd is not None else None,
+        }
+
+    cur.execute("SELECT event_id, COUNT(DISTINCT photo_id), COUNT(*) FROM face_embeddings GROUP BY event_id")
+    for eid, p_cnt, f_cnt in cur.fetchall():
+        if eid not in events_map:
+            events_map[eid] = {
+                "event_id": eid,
+                "event_name": eid,
+                "status": "ready",
+                "total_files": p_cnt,
+                "processed_files": p_cnt,
+                "photos_indexed": p_cnt,
+                "faces_indexed": f_cnt,
+                "message": "",
+                "updated_at": None,
+            }
+    conn.close()
+    return list(events_map.values())
+
+
+def get_event_stats_summary(db_path: str, event_id: str) -> Dict[str, Any]:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    cur.execute(
+        f"SELECT COUNT(DISTINCT photo_id), COUNT(*) FROM face_embeddings WHERE event_id = {p}",
+        (event_id,),
+    )
+    photos, faces = cur.fetchone()
+    cur.execute(f"SELECT COUNT(*) FROM indexed_photos WHERE event_id = {p}", (event_id,))
+    total_indexed = cur.fetchone()[0]
+    conn.close()
+    return {
+        "event_id": event_id,
+        "photos_indexed": photos or 0,
+        "faces_indexed": faces or 0,
+        "total_scanned_files": total_indexed or photos or 0,
+    }
+
+
+def get_event_status_row(db_path: str, event_id: str) -> Optional[Tuple[Any, ...]]:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    cur.execute(
+        f"SELECT event_name, status, total_files, processed_files, faces_found, message, updated_at FROM events WHERE event_id = {p}",
+        (event_id,),
+    )
+    row = cur.fetchone()
+    conn.close()
+    return row
+
+
+def delete_event_data(db_path: str, event_id: str) -> int:
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    cur.execute(f"DELETE FROM face_embeddings WHERE event_id = {p}", (event_id,))
+    deleted = cur.rowcount
+    cur.execute(f"DELETE FROM indexed_photos WHERE event_id = {p}", (event_id,))
+    cur.execute(f"DELETE FROM events WHERE event_id = {p}", (event_id,))
+    conn.commit()
+    conn.close()
+    return deleted

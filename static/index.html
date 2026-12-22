@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>QuickPic AI — Find Your Wedding Photos</title>
+  <style>
+    :root {
+      --bg: #0b0d14;
+      --card: rgba(255, 255, 255, 0.06);
+      --card-border: rgba(255, 255, 255, 0.12);
+      --text: #f5f7ff;
+      --muted: #9aa3ba;
+      --primary: #7c5cff;
+      --primary-2: #e65cff;
+      --success: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background:
+        radial-gradient(circle at 15% 10%, rgba(124, 92, 255, 0.22), transparent 38%),
+        radial-gradient(circle at 85% 20%, rgba(230, 92, 255, 0.16), transparent 40%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 20px 16px 64px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--primary), var(--primary-2));
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      box-shadow: 0 8px 24px rgba(124, 92, 255, 0.35);
+    }
+    .brand h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.2px; }
+    .brand p { font-size: 12px; color: var(--muted); }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      background: rgba(255,255,255,0.04);
+      padding: 4px;
+      border-radius: 12px;
+      border: 1px solid var(--card-border);
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 8px 14px;
+      border-radius: 9px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+      transition: 0.2s;
+    }
+    .tab-btn.active {
+      background: linear-gradient(135deg, var(--primary), var(--primary-2));
+      color: #fff;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 18px;
+      padding: 18px;
+      backdrop-filter: blur(12px);
+      margin-bottom: 16px;
+    }
+    .card h2 { font-size: 17px; margin-bottom: 6px; }
+    .sub { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    select, input[type="text"], input[type="password"], textarea {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--card-border);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 11px 13px;
+      font-size: 14px;
+      outline: none;
+      margin-bottom: 12px;
+    }
+    select:focus, input:focus, textarea:focus {
+      border-color: var(--primary);
+    }
+    .event-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .pill {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid var(--card-border);
+      color: var(--text);
+    }
+    .pill.ok { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.35); color: #86efac; }
+    .pill.warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.35); color: #fde68a; }
+    .actions-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 11px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--card-border);
+      background: rgba(255,255,255,0.08);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.2s;
+      text-decoration: none;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--primary), var(--primary-2));
+      border: none;
+      color: #fff;
+      box-shadow: 0 8px 20px rgba(124, 92, 255, 0.3);
+    }
+    .btn-sm { padding: 7px 12px; font-size: 12px; border-radius: 9px; }
+    .selfie-previews {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 10px 0 14px;
+    }
+    .selfie-thumb {
+      position: relative;
+      width: 78px;
+      height: 78px;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 2px solid var(--primary);
+    }
+    .selfie-thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .selfie-thumb button {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(0,0,0,0.75);
+      color: #fff;
+      cursor: pointer;
+      font-size: 12px;
+      line-height: 1;
+    }
+    .camera-box {
+      display: none;
+      margin-bottom: 12px;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--card-border);
+      background: #000;
+      text-align: center;
+    }
+    .camera-box.open { display: block; }
+    video { width: 100%; max-height: 320px; object-fit: cover; transform: scaleX(-1); }
+    .status-box {
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-size: 13px;
+      margin-top: 10px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--card-border);
+      display: none;
+    }
+    .status-box.show { display: block; }
+    .progress-bar {
+      width: 100%;
+      height: 8px;
+      background: rgba(255,255,255,0.08);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--primary), var(--primary-2));
+      transition: width 0.3s ease;
+    }
+    .results-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .filter-pill {
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--card-border);
+      background: rgba(255,255,255,0.05);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .filter-pill.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 12px;
+    }
+    .photo-card {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .photo-wrap {
+      position: relative;
+      aspect-ratio: 4/5;
+      background: #131624;
+      cursor: pointer;
+      overflow: hidden;
+    }
+    .photo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 0.25s;
+    }
+    .photo-wrap:hover img { transform: scale(1.03); }
+    .score-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(11, 13, 20, 0.78);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: #86efac;
+    }
+    .photo-foot {
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .album-tag {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 6, 10, 0.94);
+      z-index: 999;
+      padding: 20px;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img {
+      max-width: 95vw;
+      max-height: 78vh;
+      border-radius: 12px;
+      object-fit: contain;
+    }
+    .hidden-input { display: none; }
+    @media (max-width: 540px) {
+      .gallery { grid-template-columns: repeat(2, 1fr); gap: 9px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="logo">Q</div>
+        <div>
+          <h1>QuickPic AI</h1>
+          <p>Instant Wedding Face Photo Finder</p>
+        </div>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('guest', this)">Find My Photos</button>
+        <button class="tab-btn" onclick="switchTab('admin', this)">Index Drive</button>
+      </div>
+    </header>
+
+    <!-- GUEST PORTAL -->
+    <section id="tab-guest" class="panel active">
+      <div class="card">
+        <h2>1. Select Wedding / Event</h2>
+        <p class="sub">Apna event select karein, fir ek clear selfie lein — aapke saare photos turant aa jayenge.</p>
+
+        <label for="eventSelect">Event</label>
+        <select id="eventSelect" onchange="onEventChange()"></select>
+
+        <div id="eventMeta" class="event-meta"></div>
+
+        <label>2. Apni Selfie Lein (1–3 photos optional for best accuracy)</label>
+        <div class="actions-row">
+          <button type="button" class="btn btn-primary" onclick="openCamera()">Take Live Selfie</button>
+          <button type="button" class="btn" onclick="document.getElementById('mobileCamInput').click()">Phone Camera</button>
+          <button type="button" class="btn" onclick="document.getElementById('galleryInput').click()">Upload From Gallery</button>
+        </div>
+
+        <input id="mobileCamInput" class="hidden-input" type="file" accept="image/*" capture="user" onchange="handleFiles(this.files)" />
+        <input id="galleryInput" class="hidden-input" type="file" accept="image/*" multiple onchange="handleFiles(this.files)" />
+
+        <div id="cameraBox" class="camera-box">
+          <video id="camVideo" autoplay playsinline muted></video>
+          <div style="padding: 10px; display: flex; gap: 10px; justify-content: center;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="captureFromCamera()">Capture Selfie</button>
+            <button type="button" class="btn btn-sm" onclick="closeCamera()">Close</button>
+          </div>
+        </div>
+
+        <div id="selfiePreviews" class="selfie-previews"></div>
+
+        <button id="searchBtn" type="button" class="btn btn-primary" style="width: 100%;" onclick="findMyPhotos()" disabled>
+          Find My Photos
+        </button>
+
+        <div id="guestStatus" class="status-box"></div>
+      </div>
+
+      <div id="resultsCard" class="card" style="display: none;">
+        <div class="results-header">
+          <div>
+            <h2 id="resultsTitle">Your Matched Photos</h2>
+            <p id="resultsSub" class="sub" style="margin-bottom: 0;"></p>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button id="toggleReviewBtn" type="button" class="btn btn-sm" style="display:none;" onclick="toggleReview()">Show Maybe You</button>
+          </div>
+        </div>
+        <div id="albumFilters" class="filter-pills"></div>
+        <div id="gallery" class="gallery"></div>
+      </div>
+    </section>
+
+    <!-- ADMIN INDEX DRIVE PORTAL -->
+    <section id="tab-admin" class="panel">
+      <div class="card">
+        <h2>Google Drive Folder Indexer</h2>
+        <p class="sub">Photos server par save nahi hongi — sirf Google Drive se memory me scan hokar face vectors index honge.</p>
+
+        <div id="apiKeyInfo" class="event-meta"></div>
+
+        <label for="adminEventId">Event Code / ID (without spaces)</label>
+        <input id="adminEventId" type="text" value="wedding_2026" placeholder="e.g. wedding_2026" />
+
+        <label for="adminEventName">Event Title (shown to guests)</label>
+        <input id="adminEventName" type="text" value="Wedding Photos" placeholder="e.g. Rahul & Priya Wedding" />
+
+        <label for="driveLinksInput">Google Drive Folder Links (1 link per line)</label>
+        <textarea id="driveLinksInput" rows="5" placeholder="https://drive.google.com/drive/folders/..."></textarea>
+
+        <label for="driveApiKeyInput">Google Drive API Key (leave blank if configured on server)</label>
+        <input id="driveApiKeyInput" type="password" placeholder="AIzaSy..." />
+
+        <div class="actions-row">
+          <button id="startIndexBtn" type="button" class="btn btn-primary" onclick="startDriveIndexing()">
+            Start Drive Scan
+          </button>
+          <button type="button" class="btn" onclick="copyGuestLink()">Copy Guest Share Link</button>
+        </div>
+
+        <div id="adminStatus" class="status-box">
+          <div id="adminStatusText">Ready</div>
+          <div class="progress-bar"><div id="adminProgressFill" class="progress-fill"></div></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- LIGHTBOX -->
+  <div id="lightbox" class="lightbox" onclick="closeLightbox(event)">
+    <img id="lightboxImg" src="" alt="Matched Wedding Photo" />
+    <div style="display:flex; gap:10px;">
+      <a id="lightboxDownload" class="btn btn-primary" href="#" target="_blank" rel="noopener">Download HD</a>
+      <button type="button" class="btn" onclick="closeLightbox()">Close</button>
+    </div>
+  </div>
+
+  <script>
+    let selfieFiles = [];
+    let cameraStream = null;
+    let eventsCache = [];
+    let matchedPhotos = [];
+    let reviewPhotos = [];
+    let showingReview = false;
+    let selectedAlbum = 'ALL';
+    let indexPollTimer = null;
+
+    function switchTab(tab, btn) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('tab-' + tab).classList.add('active');
+      if (tab === 'guest') loadEvents();
+    }
+
+    async function loadApiInfo() {
+      try {
+        const res = await fetch('/api/info');
+        const info = await res.json();
+        const box = document.getElementById('apiKeyInfo');
+        const dbBadge = info.database && info.database.includes('Supabase')
+          ? `<span class="pill ok">${info.database}</span>`
+          : `<span class="pill warn">${info.database || 'SQLite'} (Set DATABASE_URL for permanent storage)</span>`;
+        const keyBadge = info.drive_api_configured
+          ? '<span class="pill ok">Server DRIVE_API_KEY Configured</span>'
+          : '<span class="pill warn">Enter Drive API Key below (or set DRIVE_API_KEY env var)</span>';
+        box.innerHTML = dbBadge + keyBadge;
+      } catch (_) {}
+    }
+
+    async function loadEvents() {
+      const sel = document.getElementById('eventSelect');
+      try {
+        const res = await fetch('/api/v1/events');
+        const data = await res.json();
+        eventsCache = data.events || [];
+        sel.innerHTML = '';
+
+        if (!eventsCache.length) {
+          sel.innerHTML = '<option value="wedding_2026">No indexed events yet — go to Index Drive tab</option>';
+          document.getElementById('eventMeta').innerHTML = '<span class="pill warn">0 Photos Indexed</span>';
+          return;
+        }
+
+        const params = new URLSearchParams(window.location.search);
+        const queryEvent = params.get('event');
+
+        eventsCache.forEach(ev => {
+          const opt = document.createElement('option');
+          opt.value = ev.event_id;
+          opt.textContent = `${ev.event_name} (${ev.photos_indexed} photos)`;
+          sel.appendChild(opt);
+        });
+
+        if (queryEvent && eventsCache.some(e => e.event_id === queryEvent)) {
+          sel.value = queryEvent;
+        }
+        onEventChange();
+      } catch (err) {
+        sel.innerHTML = '<option value="">Failed to load events</option>';
+      }
+    }
+
+    function onEventChange() {
+      const eid = document.getElementById('eventSelect').value;
+      const ev = eventsCache.find(e => e.event_id === eid);
+      const meta = document.getElementById('eventMeta');
+      if (!ev) {
+        meta.innerHTML = '';
+        return;
+      }
+      meta.innerHTML = `
+        <span class="pill ok">${ev.photos_indexed} Photos With Faces</span>
+        <span class="pill">${ev.faces_indexed} Face Vectors</span>
+        <span class="pill">Zero-Storage Google Drive</span>
+      `;
+    }
+
+    function handleFiles(fileList) {
+      for (const f of fileList) {
+        if (selfieFiles.length >= 3) break;
+        selfieFiles.push(f);
+      }
+      renderSelfies();
+    }
+
+    function renderSelfies() {
+      const wrap = document.getElementById('selfiePreviews');
+      wrap.innerHTML = '';
+      selfieFiles.forEach((f, idx) => {
+        const div = document.createElement('div');
+        div.className = 'selfie-thumb';
+        const img = document.createElement('img');
+        img.src = URL.createObjectURL(f);
+        const del = document.createElement('button');
+        del.textContent = '×';
+        del.onclick = () => {
+          selfieFiles.splice(idx, 1);
+          renderSelfies();
+        };
+        div.appendChild(img);
+        div.appendChild(del);
+        wrap.appendChild(div);
+      });
+      document.getElementById('searchBtn').disabled = selfieFiles.length === 0;
+    }
+
+    async function openCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        document.getElementById('mobileCamInput').click();
+        return;
+      }
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        const video = document.getElementById('camVideo');
+        video.srcObject = cameraStream;
+        document.getElementById('cameraBox').classList.add('open');
+      } catch (_) {
+        document.getElementById('mobileCamInput').click();
+      }
+    }
+
+    function closeCamera() {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(t => t.stop());
+        cameraStream = null;
+      }
+      document.getElementById('cameraBox').classList.remove('open');
+    }
+
+    function captureFromCamera() {
+      const video = document.getElementById('camVideo');
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(blob => {
+        if (blob) {
+          const file = new File([blob], `selfie_${Date.now()}.jpg`, { type: 'image/jpeg' });
+          handleFiles([file]);
+          closeCamera();
+        }
+      }, 'image/jpeg', 0.92);
+    }
+
+    function showGuestStatus(msg) {
+      const box = document.getElementById('guestStatus');
+      box.textContent = msg;
+      box.classList.add('show');
+    }
+
+    async function findMyPhotos() {
+      const eventId = document.getElementById('eventSelect').value;
+      if (!eventId || selfieFiles.length === 0) return;
+
+      const btn = document.getElementById('searchBtn');
+      btn.disabled = true;
+      btn.textContent = 'Scanning Your Face...';
+      showGuestStatus('Matching your selfie against indexed wedding photos...');
+
+      const form = new FormData();
+      selfieFiles.forEach(f => form.append('selfies', f));
+      form.append('threshold', '0.45');
+      form.append('review_threshold', '0.38');
+
+      try {
+        const res = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/search`, {
+          method: 'POST',
+          body: form
+        });
+        const data = await res.json();
+
+        if (data.status === 'no_face_detected') {
+          showGuestStatus('Selfie me face clearly detect nahi hua. Please clear front-facing selfie lein.');
+          return;
+        }
+        if (data.status === 'no_event_photos') {
+          showGuestStatus('Is event me abhi photos index nahi hui hain.');
+          return;
+        }
+
+        matchedPhotos = data.matched_photos || [];
+        reviewPhotos = data.review_photos || [];
+        showingReview = false;
+        selectedAlbum = 'ALL';
+
+        showGuestStatus(`Scan complete! Scanned ${data.scanned_faces} faces -> Found ${matchedPhotos.length} exact matches.`);
+        renderResults();
+      } catch (err) {
+        showGuestStatus('Search failed: ' + err.message);
+      } finally {
+        btn.disabled = selfieFiles.length === 0;
+        btn.textContent = 'Find My Photos';
+      }
+    }
+
+    function toggleReview() {
+      showingReview = !showingReview;
+      renderResults();
+    }
+
+    function renderResults() {
+      const card = document.getElementById('resultsCard');
+      card.style.display = 'block';
+
+      const list = showingReview ? [...matchedPhotos, ...reviewPhotos] : matchedPhotos;
+      document.getElementById('resultsTitle').textContent = `Your Photos (${list.length})`;
+      document.getElementById('resultsSub').textContent = matchedPhotos.length
+        ? 'Tap any photo for fullscreen or Download HD.'
+        : 'Exact match nahi mila — try a clearer selfie or check Maybe You.';
+
+      const revBtn = document.getElementById('toggleReviewBtn');
+      if (reviewPhotos.length > 0) {
+        revBtn.style.display = 'inline-flex';
+        revBtn.textContent = showingReview ? 'Hide Maybe You' : `Show Maybe You (${reviewPhotos.length})`;
+      } else {
+        revBtn.style.display = 'none';
+      }
+
+      // Build folder filter pills
+      const albums = ['ALL', ...new Set(list.map(p => p.album_name).filter(Boolean))];
+      const filterWrap = document.getElementById('albumFilters');
+      filterWrap.innerHTML = '';
+      if (albums.length > 2) {
+        albums.forEach(a => {
+          const btn = document.createElement('button');
+          btn.className = 'filter-pill' + (selectedAlbum === a ? ' active' : '');
+          btn.textContent = a === 'ALL' ? `All (${list.length})` : a;
+          btn.onclick = () => { selectedAlbum = a; renderResults(); };
+          filterWrap.appendChild(btn);
+        });
+      }
+
+      const filtered = selectedAlbum === 'ALL' ? list : list.filter(p => p.album_name === selectedAlbum);
+      const gal = document.getElementById('gallery');
+      gal.innerHTML = '';
+
+      if (!filtered.length) {
+        gal.innerHTML = '<p class="sub">No matching photos found in this selection.</p>';
+        return;
+      }
+
+      filtered.forEach(p => {
+        const preview = p.preview_url || p.photo_url;
+        const download = p.download_url || p.photo_url;
+        const item = document.createElement('div');
+        item.className = 'photo-card';
+        item.innerHTML = `
+          <div class="photo-wrap" onclick="openLightbox('${preview.replace(/'/g, "\\'")}', '${download.replace(/'/g, "\\'")}')">
+            <img src="${preview}" loading="lazy" alt="${p.file_name || 'Wedding Photo'}" />
+            <span class="score-badge">${p.match_percentage || 0}% match</span>
+          </div>
+          <div class="photo-foot">
+            <span class="album-tag" title="${p.album_name || ''}">${p.album_name || 'Wedding'}</span>
+            <a class="btn btn-sm" href="${download}" target="_blank" rel="noopener">HD</a>
+          </div>
+        `;
+        gal.appendChild(item);
+      });
+    }
+
+    function openLightbox(previewUrl, downloadUrl) {
+      document.getElementById('lightboxImg').src = previewUrl;
+      document.getElementById('lightboxDownload').href = downloadUrl;
+      document.getElementById('lightbox').classList.add('open');
+    }
+
+    function closeLightbox(e) {
+      if (!e || e.target.id === 'lightbox' || e.target.tagName === 'BUTTON') {
+        document.getElementById('lightbox').classList.remove('open');
+      }
+    }
+
+    async function startDriveIndexing() {
+      const eventId = document.getElementById('adminEventId').value.trim();
+      const eventName = document.getElementById('adminEventName').value.trim() || eventId;
+      const folderLinks = document.getElementById('driveLinksInput').value.trim();
+      const apiKey = document.getElementById('driveApiKeyInput').value.trim();
+
+      if (!eventId || !folderLinks) {
+        alert('Event ID aur kam se kam 1 Drive folder link dalein.');
+        return;
+      }
+
+      const btn = document.getElementById('startIndexBtn');
+      btn.disabled = true;
+      const box = document.getElementById('adminStatus');
+      box.classList.add('show');
+      document.getElementById('adminStatusText').textContent = 'Starting Google Drive scan...';
+
+      try {
+        const res = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/index-drive`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            event_name: eventName,
+            folder_links: folderLinks,
+            drive_api_key: apiKey || null,
+            workers: 4
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          document.getElementById('adminStatusText').textContent = 'Error: ' + (data.detail || 'Failed');
+          btn.disabled = false;
+          return;
+        }
+        pollIndexStatus(eventId);
+      } catch (err) {
+        document.getElementById('adminStatusText').textContent = 'Error: ' + err.message;
+        btn.disabled = false;
+      }
+    }
+
+    function pollIndexStatus(eventId) {
+      if (indexPollTimer) clearInterval(indexPollTimer);
+      const poll = async () => {
+        try {
+          const res = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/index-status`);
+          const st = await res.json();
+          const total = st.total_files || 0;
+          const proc = st.processed_files || 0;
+          const pct = total > 0 ? Math.min(100, Math.round((proc / total) * 100)) : 5;
+          document.getElementById('adminProgressFill').style.width = pct + '%';
+          document.getElementById('adminStatusText').textContent =
+            `${st.message || st.status} (${pct}% | DB Faces: ${st.db_faces || st.faces_found || 0})`;
+
+          if (st.status === 'completed' || st.status === 'error') {
+            clearInterval(indexPollTimer);
+            document.getElementById('startIndexBtn').disabled = false;
+            loadEvents();
+          }
+        } catch (_) {}
+      };
+      poll();
+      indexPollTimer = setInterval(poll, 2500);
+    }
+
+    function copyGuestLink() {
+      const eid = document.getElementById('adminEventId').value.trim() || 'wedding_2026';
+      const url = `${window.location.origin}/?event=${encodeURIComponent(eid)}`;
+      navigator.clipboard?.writeText(url);
+      alert('Guest link copied:\n' + url);
+    }
+
+    loadApiInfo();
+    loadEvents();
+  </script>
+</body>
+</html>
