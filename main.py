@@ -109,6 +109,7 @@ class ImportFaceItem(BaseModel):
 
 class ImportEmbeddingsRequest(BaseModel):
     event_name: Optional[str] = None
+    total_scanned_files: Optional[int] = None
     faces: List[ImportFaceItem]
 
 @app.get("/health")
@@ -500,15 +501,16 @@ def import_embeddings(event_id: str, req: ImportEmbeddingsRequest):
     stats = db.get_event_stats_summary(DB_PATH, event_id)
     total_p = stats["photos_indexed"]
     total_f = stats["faces_indexed"]
+    total_scanned = req.total_scanned_files or total_p
     db.upsert_event_status(
         db_path=DB_PATH,
         event_id=event_id,
         event_name=event_name,
         status="completed",
-        total_files=total_p,
-        processed_files=total_p,
+        total_files=total_scanned,
+        processed_files=total_scanned,
         faces_found=total_f,
-        message=f"Synced {total_p} photos ({total_f} faces)",
+        message=f"Synced {total_p} photos with faces ({total_scanned} total scanned, {total_f} faces)",
     )
     return {"status": "success", "imported": len(req.faces), "total_faces": total_f}
 

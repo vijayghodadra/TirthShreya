@@ -346,10 +346,6 @@
           <p>Instant Wedding Face Photo Finder</p>
         </div>
       </div>
-      <div class="tabs">
-        <button class="tab-btn active" onclick="switchTab('guest', this)">Find My Photos</button>
-        <button class="tab-btn" onclick="switchTab('admin', this)">Index Drive</button>
-      </div>
     </header>
 
     <!-- GUEST PORTAL -->
@@ -404,40 +400,6 @@
         <div id="gallery" class="gallery"></div>
       </div>
     </section>
-
-    <!-- ADMIN INDEX DRIVE PORTAL -->
-    <section id="tab-admin" class="panel">
-      <div class="card">
-        <h2>Google Drive Folder Indexer</h2>
-        <p class="sub">Photos server par save nahi hongi — sirf Google Drive se memory me scan hokar face vectors index honge.</p>
-
-        <div id="apiKeyInfo" class="event-meta"></div>
-
-        <label for="adminEventId">Event Code / ID (without spaces)</label>
-        <input id="adminEventId" type="text" value="wedding_2026" placeholder="e.g. wedding_2026" />
-
-        <label for="adminEventName">Event Title (shown to guests)</label>
-        <input id="adminEventName" type="text" value="Wedding Photos" placeholder="e.g. Rahul & Priya Wedding" />
-
-        <label for="driveLinksInput">Google Drive Folder Links (1 link per line)</label>
-        <textarea id="driveLinksInput" rows="5" placeholder="https://drive.google.com/drive/folders/..."></textarea>
-
-        <label for="driveApiKeyInput">Google Drive API Key (leave blank if configured on server)</label>
-        <input id="driveApiKeyInput" type="password" placeholder="AIzaSy..." />
-
-        <div class="actions-row">
-          <button id="startIndexBtn" type="button" class="btn btn-primary" onclick="startDriveIndexing()">
-            Start Drive Scan
-          </button>
-          <button type="button" class="btn" onclick="copyGuestLink()">Copy Guest Share Link</button>
-        </div>
-
-        <div id="adminStatus" class="status-box">
-          <div id="adminStatusText">Ready</div>
-          <div class="progress-bar"><div id="adminProgressFill" class="progress-fill"></div></div>
-        </div>
-      </div>
-    </section>
   </div>
 
   <!-- LIGHTBOX -->
@@ -457,30 +419,6 @@
     let reviewPhotos = [];
     let showingReview = false;
     let selectedAlbum = 'ALL';
-    let indexPollTimer = null;
-
-    function switchTab(tab, btn) {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-      btn.classList.add('active');
-      document.getElementById('tab-' + tab).classList.add('active');
-      if (tab === 'guest') loadEvents();
-    }
-
-    async function loadApiInfo() {
-      try {
-        const res = await fetch('/api/info');
-        const info = await res.json();
-        const box = document.getElementById('apiKeyInfo');
-        const dbBadge = info.database && info.database.includes('Supabase')
-          ? `<span class="pill ok">${info.database}</span>`
-          : `<span class="pill warn">${info.database || 'SQLite'} (Set DATABASE_URL for permanent storage)</span>`;
-        const keyBadge = info.drive_api_configured
-          ? '<span class="pill ok">Server DRIVE_API_KEY Configured</span>'
-          : '<span class="pill warn">Enter Drive API Key below (or set DRIVE_API_KEY env var)</span>';
-        box.innerHTML = dbBadge + keyBadge;
-      } catch (_) {}
-    }
 
     async function loadEvents() {
       const sel = document.getElementById('eventSelect');
@@ -491,7 +429,7 @@
         sel.innerHTML = '';
 
         if (!eventsCache.length) {
-          sel.innerHTML = '<option value="wedding_2026">No indexed events yet — go to Index Drive tab</option>';
+          sel.innerHTML = '<option value="wedding_2026">No indexed events yet</option>';
           document.getElementById('eventMeta').innerHTML = '<span class="pill warn">0 Photos Indexed</span>';
           return;
         }
@@ -502,7 +440,8 @@
         eventsCache.forEach(ev => {
           const opt = document.createElement('option');
           opt.value = ev.event_id;
-          opt.textContent = `${ev.event_name} (${ev.photos_indexed} photos)`;
+          const totalScanned = ev.total_files || ev.photos_indexed;
+          opt.textContent = `${ev.event_name} (${totalScanned} photos scanned · ${ev.photos_indexed} with faces)`;
           sel.appendChild(opt);
         });
 
@@ -523,10 +462,11 @@
         meta.innerHTML = '';
         return;
       }
+      const totalScanned = ev.total_files || ev.photos_indexed;
       meta.innerHTML = `
-        <span class="pill ok">${ev.photos_indexed} Photos With Faces</span>
+        <span class="pill ok">${totalScanned} Photos Scanned</span>
+        <span class="pill">${ev.photos_indexed} With Faces</span>
         <span class="pill">${ev.faces_indexed} Face Vectors</span>
-        <span class="pill">Zero-Storage Google Drive</span>
       `;
     }
 
@@ -726,79 +666,6 @@
       }
     }
 
-    async function startDriveIndexing() {
-      const eventId = document.getElementById('adminEventId').value.trim();
-      const eventName = document.getElementById('adminEventName').value.trim() || eventId;
-      const folderLinks = document.getElementById('driveLinksInput').value.trim();
-      const apiKey = document.getElementById('driveApiKeyInput').value.trim();
-
-      if (!eventId || !folderLinks) {
-        alert('Event ID aur kam se kam 1 Drive folder link dalein.');
-        return;
-      }
-
-      const btn = document.getElementById('startIndexBtn');
-      btn.disabled = true;
-      const box = document.getElementById('adminStatus');
-      box.classList.add('show');
-      document.getElementById('adminStatusText').textContent = 'Starting Google Drive scan...';
-
-      try {
-        const res = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/index-drive`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            event_name: eventName,
-            folder_links: folderLinks,
-            drive_api_key: apiKey || null,
-            workers: 4
-          })
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          document.getElementById('adminStatusText').textContent = 'Error: ' + (data.detail || 'Failed');
-          btn.disabled = false;
-          return;
-        }
-        pollIndexStatus(eventId);
-      } catch (err) {
-        document.getElementById('adminStatusText').textContent = 'Error: ' + err.message;
-        btn.disabled = false;
-      }
-    }
-
-    function pollIndexStatus(eventId) {
-      if (indexPollTimer) clearInterval(indexPollTimer);
-      const poll = async () => {
-        try {
-          const res = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/index-status`);
-          const st = await res.json();
-          const total = st.total_files || 0;
-          const proc = st.processed_files || 0;
-          const pct = total > 0 ? Math.min(100, Math.round((proc / total) * 100)) : 5;
-          document.getElementById('adminProgressFill').style.width = pct + '%';
-          document.getElementById('adminStatusText').textContent =
-            `${st.message || st.status} (${pct}% | DB Faces: ${st.db_faces || st.faces_found || 0})`;
-
-          if (st.status === 'completed' || st.status === 'error') {
-            clearInterval(indexPollTimer);
-            document.getElementById('startIndexBtn').disabled = false;
-            loadEvents();
-          }
-        } catch (_) {}
-      };
-      poll();
-      indexPollTimer = setInterval(poll, 2500);
-    }
-
-    function copyGuestLink() {
-      const eid = document.getElementById('adminEventId').value.trim() || 'wedding_2026';
-      const url = `${window.location.origin}/?event=${encodeURIComponent(eid)}`;
-      navigator.clipboard?.writeText(url);
-      alert('Guest link copied:\n' + url);
-    }
-
-    loadApiInfo();
     loadEvents();
   </script>
 </body>

@@ -89,25 +89,25 @@ def get_folder_name(folder_id: str, api_key: str) -> str:
     return folder_id
 
 
-def _is_supported_web_image(file_info: Dict[str, Any]) -> bool:
+def _classify_image(file_info: Dict[str, Any]) -> Optional[str]:
+    """Returns 'web', 'raw', or None if not an image."""
     mime = str(file_info.get("mimeType", "")).lower()
     if not mime.startswith("image/"):
-        return False
+        return None
     name = str(file_info.get("name", "")).lower()
     _, ext = os.path.splitext(name)
-    if ext in RAW_EXTENSIONS:
-        return False
-    return True
+    return "raw" if ext in RAW_EXTENSIONS else "web"
 
 
 def list_images_recursive(
     root_folder_id: str,
     api_key: str,
     max_depth: int = 4,
+    include_raw: bool = True,
 ) -> Generator[Dict[str, str], None, None]:
     """
     Recursively yields image metadata dicts across a Drive folder and all nested subfolders.
-    Skips camera RAW files (CR3, NEF, ARW, etc.) to avoid duplicates and decode failures.
+    Marks each item with kind ('web' or 'raw') so duplicate RAW+JPEG pairs can be deduplicated.
     """
     session = _get_http_session()
     queue: List[Tuple[str, str, int]] = [(root_folder_id, get_folder_name(root_folder_id, api_key), 0)]
@@ -140,14 +140,17 @@ def list_images_recursive(
                         visited_folders.add(sub_id)
                         sub_name = item.get("name") or sub_id
                         queue.append((sub_id, f"{folder_label} / {sub_name}", depth + 1))
-                elif _is_supported_web_image(item):
-                    yield {
-                        "file_id": item["id"],
-                        "file_name": item.get("name", item["id"]),
-                        "folder_id": current_fid,
-                        "folder_name": folder_label,
-                        "size": str(item.get("size", "0")),
-                    }
+                else:
+                    kind = _classify_image(item)
+                    if kind == "web" or (kind == "raw" and include_raw):
+                        yield {
+                            "file_id": item["id"],
+                            "file_name": item.get("name", item["id"]),
+                            "folder_id": current_fid,
+                            "folder_name": folder_label,
+                            "size": str(item.get("size", "0")),
+                            "kind": kind,
+                        }
 
             page_token = data.get("nextPageToken")
             if not page_token:
@@ -214,6 +217,8 @@ def index_drive_folders(
 
     already_indexed = db.get_indexed_file_ids(db_path, event_id)
 
+    raw_items: List[Dict[str, str]] = []
+    web_stems = set()
     all_images: List[Dict[str, str]] = []
     seen_file_ids = set()
 
@@ -226,11 +231,23 @@ def index_drive_folders(
                 "processed_files": 0,
                 "faces_found": 0,
             })
-        for img_meta in list_images_recursive(fid, api_key):
+        for img_meta in list_images_recursive(fid, api_key, include_raw=True):
             file_id = img_meta["file_id"]
-            if file_id not in seen_file_ids:
-                seen_file_ids.add(file_id)
+            if file_id in seen_file_ids:
+                continue
+            seen_file_ids.add(file_id)
+            stem, _ = os.path.splitext(img_meta["file_name"].lower())
+            if img_meta.get("kind") == "raw":
+                raw_items.append(img_meta)
+            else:
+                web_stems.add(stem)
                 all_images.append(img_meta)
+
+    # Include RAW files ONLY if there is no matching JPG/web version (avoids RAW+JPEG duplicates)
+    for raw_meta in raw_items:
+        stem, _ = os.path.splitext(raw_meta["file_name"].lower())
+        if stem not in web_stems:
+            all_images.append(raw_meta)
 
     pending_images = [img for img in all_images if img["file_id"] not in already_indexed]
     total_files = len(all_images)
@@ -339,6 +356,8 @@ def push_event_to_server(
     """
     base = server_url.rstrip("/")
     rows = db.get_faces_for_export(db_path, event_id)
+    local_stats = db.get_event_stats_summary(db_path, event_id)
+    total_scanned = local_stats.get("total_scanned_files") or local_stats.get("photos_indexed") or 0
 
     if clear_remote:
         requests.delete(f"{base}/api/v1/events/{event_id}", timeout=30)
@@ -377,7 +396,11 @@ def push_event_to_server(
             try:
                 resp = requests.post(
                     f"{base}/api/v1/events/{event_id}/import-embeddings",
-                    json={"event_name": event_name or event_id, "faces": records},
+                    json={
+                        "event_name": event_name or event_id,
+                        "total_scanned_files": total_scanned,
+                        "faces": records,
+                    },
                     timeout=120,
                 )
                 resp.raise_for_status()
