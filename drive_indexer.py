@@ -258,13 +258,17 @@ def index_drive_folders(
         except ValueError:
             fsize = 0
 
-        img_bytes = fetch_drive_image_bytes(fid, api_key=api_key, width=image_width, file_size_bytes=fsize)
-        if not img_bytes:
-            return img_meta, None
+        try:
+            img_bytes = fetch_drive_image_bytes(fid, api_key=api_key, width=image_width, file_size_bytes=fsize)
+            if not img_bytes:
+                return img_meta, None
 
-        with inference_lock:
-            result = engine.detect_and_embed(img_bytes)
-        return img_meta, result
+            with inference_lock:
+                result = engine.detect_and_embed(img_bytes)
+            return img_meta, result
+        except Exception as exc:
+            print(f"Skipping {img_meta.get('file_name', fid)}: {exc}", flush=True)
+            return img_meta, None
 
     def _flush_batch():
         if not batch_buffer:
@@ -339,33 +343,53 @@ def push_event_to_server(
     if clear_remote:
         requests.delete(f"{base}/api/v1/events/{event_id}", timeout=30)
 
-    total_sent = 0
-    for i in range(0, len(rows), batch_size):
-        chunk = rows[i : i + batch_size]
-        records = []
-        for photo_id, album_id, album_name, photo_url, face_idx, bbox_str, emb_blob, file_name in chunk:
-            emb_list = np.frombuffer(emb_blob, dtype=np.float32).tolist()
-            records.append(
-                {
-                    "photo_id": photo_id,
-                    "file_name": file_name,
-                    "album_id": album_id or "",
-                    "album_name": album_name or "",
-                    "photo_url": photo_url,
-                    "face_index": face_idx,
-                    "bbox": json.loads(bbox_str) if bbox_str else [],
-                    "embedding": emb_list,
-                }
-            )
-
-        resp = requests.post(
-            f"{base}/api/v1/events/{event_id}/import-embeddings",
-            json={"event_name": event_name or event_id, "faces": records},
-            timeout=120,
+    # Group by photo_id so all faces of a single photo stay in the same batch
+    by_photo: Dict[str, List[Dict[str, Any]]] = {}
+    for photo_id, album_id, album_name, photo_url, face_idx, bbox_str, emb_blob, file_name in rows:
+        emb_list = np.frombuffer(emb_blob, dtype=np.float32).tolist()
+        by_photo.setdefault(photo_id, []).append(
+            {
+                "photo_id": photo_id,
+                "file_name": file_name,
+                "album_id": album_id or "",
+                "album_name": album_name or "",
+                "photo_url": photo_url,
+                "face_index": face_idx,
+                "bbox": json.loads(bbox_str) if bbox_str else [],
+                "embedding": emb_list,
+            }
         )
-        resp.raise_for_status()
+
+    batches: List[List[Dict[str, Any]]] = []
+    cur_batch: List[Dict[str, Any]] = []
+    for face_group in by_photo.values():
+        if cur_batch and len(cur_batch) + len(face_group) > batch_size:
+            batches.append(cur_batch)
+            cur_batch = []
+        cur_batch.extend(face_group)
+    if cur_batch:
+        batches.append(cur_batch)
+
+    total_sent = 0
+    for records in batches:
+        last_err: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                resp = requests.post(
+                    f"{base}/api/v1/events/{event_id}/import-embeddings",
+                    json={"event_name": event_name or event_id, "faces": records},
+                    timeout=120,
+                )
+                resp.raise_for_status()
+                last_err = None
+                break
+            except Exception as exc:
+                last_err = exc
+                time.sleep(3 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
         total_sent += len(records)
-        print(f"Synced {total_sent}/{len(rows)} face embeddings -> {base}")
+        print(f"Synced {total_sent}/{len(rows)} face embeddings -> {base}", flush=True)
 
     return {"event_id": event_id, "synced_faces": total_sent, "server": base}
 
@@ -404,7 +428,7 @@ def _main_cli():
     def on_progress(info: Dict[str, Any]):
         now = time.time()
         if info.get("status") == "completed" or now - last_print[0] >= 2.0:
-            print(f"[{info.get('status')}] {info.get('message')}")
+            print(f"[{info.get('status')}] {info.get('message')}", flush=True)
             last_print[0] = now
 
     db.upsert_event_status(
