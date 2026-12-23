@@ -38,6 +38,8 @@ _jobs_lock = threading.Lock()
 
 def init_db():
     db.init_db(DB_PATH)
+    if db.is_postgres():
+        threading.Thread(target=db.sync_postgres_to_local_cache, args=(DB_PATH,), daemon=True).start()
 
 init_db()
 
@@ -77,6 +79,7 @@ def api_info():
         "accuracy": "~99.5% LFW",
         "memory_profile": "512MB RAM friendly",
         "database": "Supabase PostgreSQL" if db.is_postgres() else "SQLite (Local/Ephemeral)",
+        "local_cache_ready": db.is_cache_ready(),
         "drive_api_configured": bool(os.environ.get("DRIVE_API_KEY", "").strip()),
         "health_check": "/health"
     }
