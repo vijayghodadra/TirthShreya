@@ -46,11 +46,24 @@ class FaceRecognitionEngine:
         bgr_np = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
         return bgr_np
 
+    @staticmethod
+    def bbox_iou(box_a: List[int], box_b: List[int]) -> float:
+        x1 = max(box_a[0], box_b[0])
+        y1 = max(box_a[1], box_b[1])
+        x2 = min(box_a[2], box_b[2])
+        y2 = min(box_a[3], box_b[3])
+        inter = max(0, x2 - x1) * max(0, y2 - y1)
+        if inter == 0:
+            return 0.0
+        area_a = max(1, (box_a[2] - box_a[0]) * (box_a[3] - box_a[1]))
+        area_b = max(1, (box_b[2] - box_b[0]) * (box_b[3] - box_b[1]))
+        return inter / float(area_a + area_b - inter)
+
     def detect_and_embed(
         self,
         image_source: Union[bytes, str],
-        min_face_size: int = 35,
-        min_det_score: float = 0.50
+        min_face_size: int = 24,
+        min_det_score: float = 0.35
     ) -> Dict[str, Any]:
         """
         Detects all faces in an image and extracts 512-d normalized ArcFace embeddings.

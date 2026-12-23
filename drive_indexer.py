@@ -437,6 +437,103 @@ def push_event_to_server(
     return {"event_id": event_id, "synced_faces": total_sent, "synced_photos": len(all_meta), "server": base}
 
 
+def augment_side_faces(
+    engine: Any,
+    db_path: str,
+    event_id: str,
+    event_name: str,
+    api_key: str,
+    workers: int = 6,
+    image_width: int = 1600,
+) -> Dict[str, Any]:
+    """
+    Runs a higher-resolution (960x960, lower detection threshold) pass over already-indexed
+    photos and appends any newly discovered side-angle or smaller faces without overwriting
+    existing 640x640 detections.
+    """
+    from face_engine import FaceRecognitionEngine
+
+    all_photos = db.get_indexed_photos_for_export(db_path, event_id)
+    existing_rows = db.get_faces_for_export(db_path, event_id)
+    existing_by_photo: Dict[str, List[Dict[str, Any]]] = {}
+    for pid, aid, aname, purl, fidx, bbox_str, emb_blob, fname in existing_rows:
+        existing_by_photo.setdefault(pid, []).append({
+            "face_index": fidx,
+            "bbox": json.loads(bbox_str) if bbox_str else [],
+            "embedding": np.frombuffer(emb_blob, dtype=np.float32).tolist(),
+        })
+
+    inference_lock = threading.Lock()
+    batch_buffer: List[Dict[str, Any]] = []
+    stats = {"total": len(all_photos), "processed": 0, "updated_photos": 0, "new_faces_added": 0, "failed": 0}
+
+    def _check_one(row: Tuple[str, str, str, str, int]):
+        fid, fname, folder_id, folder_name, _ = row
+        try:
+            img_bytes = fetch_drive_image_bytes(fid, api_key=api_key, width=image_width)
+            if not img_bytes:
+                return row, None
+            with inference_lock:
+                res = engine.detect_and_embed(img_bytes, min_face_size=24, min_det_score=0.35)
+            return row, res
+        except Exception:
+            return row, None
+
+    def _flush():
+        if not batch_buffer:
+            return
+        db.save_photo_faces_batch(db_path, event_id, event_name or event_id, list(batch_buffer))
+        batch_buffer.clear()
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
+        futures = [executor.submit(_check_one, r) for r in all_photos]
+        for fut in as_completed(futures):
+            row, res = fut.result()
+            fid, fname, folder_id, folder_name, _ = row
+            stats["processed"] += 1
+            if res is None:
+                stats["failed"] += 1
+            else:
+                cur_faces = existing_by_photo.get(fid, [])
+                cur_boxes = [f["bbox"] for f in cur_faces if len(f.get("bbox", [])) == 4]
+                added = 0
+                for nf in res.get("faces", []):
+                    nb = nf.get("bbox", [])
+                    if len(nb) != 4:
+                        continue
+                    if all(FaceRecognitionEngine.bbox_iou(nb, ob) < 0.35 for ob in cur_boxes):
+                        cur_faces.append({
+                            "face_index": len(cur_faces),
+                            "bbox": nb,
+                            "embedding": nf["embedding"],
+                        })
+                        cur_boxes.append(nb)
+                        added += 1
+                if added > 0:
+                    stats["updated_photos"] += 1
+                    stats["new_faces_added"] += added
+                    batch_buffer.append({
+                        "photo_id": fid,
+                        "file_name": fname,
+                        "album_id": folder_id,
+                        "album_name": folder_name,
+                        "photo_url": drive_preview_url(fid, width=image_width),
+                        "faces": cur_faces,
+                    })
+                    if len(batch_buffer) >= 25:
+                        _flush()
+
+            if stats["processed"] % 50 == 0 or stats["processed"] == stats["total"]:
+                print(
+                    f"[side-pass] {stats['processed']}/{stats['total']} photos | "
+                    f"+{stats['new_faces_added']} new side faces in {stats['updated_photos']} photos",
+                    flush=True,
+                )
+
+    _flush()
+    return stats
+
+
 def _main_cli():
     parser = argparse.ArgumentParser(description="QuickPic Zero-Storage Google Drive Face Indexer")
     parser.add_argument("--event-id", default="wedding_main", help="Event identifier (e.g. wedding_main)")
@@ -446,6 +543,7 @@ def _main_cli():
     parser.add_argument("--workers", type=int, default=4, help="Parallel download threads")
     parser.add_argument("--push-to", default="", help="Optional remote server URL to sync embeddings (e.g. https://kwickpic.onrender.com)")
     parser.add_argument("--clear-remote", action="store_true", help="Clear existing remote event faces before pushing")
+    parser.add_argument("--augment-side-faces", action="store_true", help="Run high-res 960x960 side-face pass over indexed photos")
     args = parser.parse_args()
 
     if not os.path.exists(args.links_file):
@@ -463,6 +561,31 @@ def _main_cli():
 
     db.init_db(db_path)
     model_name = os.environ.get("MODEL_NAME", "buffalo_sc")
+
+    if args.augment_side_faces:
+        engine_hi = FaceRecognitionEngine(model_name=model_name, ctx_id=0, det_size=(960, 960))
+        start = time.time()
+        side_res = augment_side_faces(
+            engine=engine_hi,
+            db_path=db_path,
+            event_id=args.event_id,
+            event_name=args.event_name,
+            api_key=args.api_key,
+            workers=args.workers,
+        )
+        print(f"\nSide-face pass completed in {round(time.time() - start, 1)}s -> {side_res}", flush=True)
+        if args.push_to:
+            sync_res = push_event_to_server(
+                db_path=db_path,
+                event_id=args.event_id,
+                server_url=args.push_to,
+                event_name=args.event_name,
+                batch_size=450,
+                clear_remote=args.clear_remote,
+            )
+            print("Sync complete:", sync_res, flush=True)
+        return
+
     engine = FaceRecognitionEngine(model_name=model_name, ctx_id=0, det_size=(640, 640))
 
     start = time.time()

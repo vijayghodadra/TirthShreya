@@ -290,6 +290,7 @@
         <select id="eventSelect"></select>
 
         <label>2. Take Your Selfie or Browse All Photos</label>
+        <p class="sub" style="margin-bottom: 10px;">Tip: Take 1 front + 1 left/right side photo (up to 3) for best side-angle results.</p>
         <div class="actions-row">
           <button type="button" class="btn btn-primary" onclick="openCamera()">Take Live Selfie</button>
           <button type="button" class="btn" onclick="loadAllPhotos(true, true)">All Photos</button>
@@ -497,8 +498,8 @@
 
       const form = new FormData();
       selfieFiles.forEach(f => form.append('selfies', f));
-      form.append('threshold', '0.45');
-      form.append('review_threshold', '0.38');
+      form.append('threshold', '0.40');
+      form.append('review_threshold', '0.33');
 
       try {
         const res = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/search`, {
