@@ -350,6 +350,109 @@ def upsert_event_status(
     conn.close()
 
 
+def search_event_streaming(
+    db_path: str,
+    event_id: str,
+    target_embeddings: List[List[float]],
+    threshold: float = 0.45,
+    review_threshold: float = 0.38,
+    chunk_size: int = 2000,
+) -> Dict[str, Any]:
+    """
+    Low-memory vectorized Cosine Similarity search streaming DB rows in fixed chunks.
+    Uses ~4MB RAM even for 25,000+ face vectors (safe on Render 512MB tier).
+    """
+    if not target_embeddings:
+        return {"scanned_faces": 0, "high_confidence": [], "review": []}
+
+    target_mat = np.array(target_embeddings, dtype=np.float32)  # (S, 512)
+    norms = np.linalg.norm(target_mat, axis=1, keepdims=True)
+    norms = np.where(norms == 0, 1.0, norms)
+    target_mat = target_mat / norms
+
+    conn = get_conn(db_path)
+    cur = conn.cursor()
+    p = _ph()
+    cur.execute(
+        f"""
+        SELECT photo_id, album_id, album_name, photo_url, embedding
+        FROM face_embeddings
+        WHERE event_id = {p}
+        """,
+        (event_id,),
+    )
+
+    scanned_faces = 0
+    best_by_photo: Dict[str, Tuple[float, str, str, str]] = {}
+
+    while True:
+        chunk = cur.fetchmany(chunk_size)
+        if not chunk:
+            break
+        scanned_faces += len(chunk)
+
+        embs = np.vstack([np.frombuffer(bytes(row[4]), dtype=np.float32) for row in chunk])
+        sims_matrix = embs @ target_mat.T  # (K, S)
+        row_max = np.max(sims_matrix, axis=1)
+
+        for idx in np.where(row_max >= review_threshold)[0]:
+            row = chunk[int(idx)]
+            pid = row[0]
+            score = float(row_max[int(idx)])
+            prev = best_by_photo.get(pid)
+            if prev is None or score > prev[0]:
+                best_by_photo[pid] = (score, row[1] or "", row[2] or "", row[3])
+
+    file_names: Dict[str, str] = {}
+    if best_by_photo:
+        matched_ids = list(best_by_photo.keys())
+        for i in range(0, len(matched_ids), 500):
+            chunk_ids = matched_ids[i : i + 500]
+            if is_postgres():
+                cur.execute(
+                    "SELECT file_id, file_name FROM indexed_photos WHERE event_id = %s AND file_id = ANY(%s)",
+                    (event_id, chunk_ids),
+                )
+            else:
+                placeholders = ",".join("?" for _ in chunk_ids)
+                cur.execute(
+                    f"SELECT file_id, file_name FROM indexed_photos WHERE event_id = ? AND file_id IN ({placeholders})",
+                    [event_id, *chunk_ids],
+                )
+            for fid, fname in cur.fetchall():
+                file_names[fid] = fname or fid
+
+    conn.close()
+
+    high_matches = []
+    review_matches = []
+    for pid, (score, aid, aname, purl) in best_by_photo.items():
+        item = {
+            "photo_id": pid,
+            "file_name": file_names.get(pid, pid),
+            "album_id": aid,
+            "album_name": aname,
+            "photo_url": purl,
+            "similarity": round(score, 4),
+            "match_percentage": int(round(score * 100)),
+        }
+        if score >= threshold:
+            item["tier"] = "high"
+            high_matches.append(item)
+        else:
+            item["tier"] = "review"
+            review_matches.append(item)
+
+    high_matches.sort(key=lambda x: x["similarity"], reverse=True)
+    review_matches.sort(key=lambda x: x["similarity"], reverse=True)
+
+    return {
+        "scanned_faces": scanned_faces,
+        "high_confidence": high_matches,
+        "review": review_matches,
+    }
+
+
 def get_event_faces_for_search(db_path: str, event_id: str) -> List[Tuple[str, str, str, str, bytes, str]]:
     conn = get_conn(db_path)
     cur = conn.cursor()

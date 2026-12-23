@@ -287,9 +287,16 @@ async def search_event(
                 "message": "No face detected in selfie image. Please retake with frontal face and good lighting."
             }
 
-        rows = db.get_event_faces_for_search(DB_PATH, event_id)
+        results = db.search_event_streaming(
+            db_path=DB_PATH,
+            event_id=event_id,
+            target_embeddings=selfie_embeddings,
+            threshold=threshold,
+            review_threshold=review_threshold,
+            chunk_size=2000,
+        )
 
-        if not rows:
+        if results["scanned_faces"] == 0:
             return {
                 "status": "no_event_photos",
                 "matched_photos": [],
@@ -297,34 +304,11 @@ async def search_event(
                 "message": "No photos have been indexed for this event yet."
             }
 
-        # Build group photos structure for engine
-        photo_dict: Dict[str, Dict[str, Any]] = {}
-        file_names_map: Dict[str, str] = {}
-        for photo_id, album_id, album_name, photo_url, emb_blob, file_name in rows:
-            if photo_id not in photo_dict:
-                file_names_map[photo_id] = file_name or photo_id
-                photo_dict[photo_id] = {
-                    "photo_id": photo_id,
-                    "album_id": album_id,
-                    "album_name": album_name,
-                    "url": photo_url,
-                    "faces": [],
-                }
-            emb = np.frombuffer(emb_blob, dtype=np.float32).tolist()
-            photo_dict[photo_id]["faces"].append({"embedding": emb})
-
-        results = engine.match_faces_in_group(
-            target_embeddings=selfie_embeddings,
-            group_photos_embeddings=list(photo_dict.values()),
-            threshold=threshold,
-            review_threshold=review_threshold,
-        )
-
         def _enrich(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             for m in items:
                 pid = m.get("photo_id", "")
                 purl = m.get("photo_url", "")
-                fname = file_names_map.get(pid, pid)
+                fname = m.get("file_name") or pid
                 m["file_name"] = fname
                 if "drive.google.com" in purl:
                     m["preview_url"] = drive_preview_url(pid, width=1600)
@@ -340,7 +324,7 @@ async def search_event(
         return {
             "status": "success",
             "event_id": event_id,
-            "scanned_faces": len(rows),
+            "scanned_faces": results["scanned_faces"],
             "selfies_count": len(selfie_embeddings),
             "matched_count": len(high),
             "review_count": len(review),
