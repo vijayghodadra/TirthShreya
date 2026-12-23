@@ -295,12 +295,13 @@
           <button type="button" class="btn" onclick="loadAllPhotos(true, true)">All Photos</button>
         </div>
 
-        <input id="mobileCamInput" class="hidden-input" type="file" accept="image/*" capture="user" onchange="handleFiles(this.files)" />
+        <input id="mobileCamInput" class="hidden-input" type="file" accept="image/*" capture onchange="handleFiles(this.files)" />
 
         <div id="cameraBox" class="camera-box">
           <video id="camVideo" autoplay playsinline muted></video>
-          <div style="padding: 10px; display: flex; gap: 10px; justify-content: center;">
-            <button type="button" class="btn btn-primary btn-sm" onclick="captureFromCamera()">Capture Selfie</button>
+          <div style="padding: 10px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="captureFromCamera()">Capture Photo</button>
+            <button id="switchCamBtn" type="button" class="btn btn-sm" onclick="switchCamera()">Back Camera</button>
             <button type="button" class="btn btn-sm" onclick="closeCamera()">Close</button>
           </div>
         </div>
@@ -419,19 +420,39 @@
       document.getElementById('searchBtn').disabled = selfieFiles.length === 0;
     }
 
-    async function openCamera() {
+    let cameraFacingMode = 'user';
+
+    async function openCamera(facingMode = cameraFacingMode) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         document.getElementById('mobileCamInput').click();
         return;
       }
+      cameraFacingMode = facingMode;
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(t => t.stop());
+        cameraStream = null;
+      }
       try {
-        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: cameraFacingMode } },
+          audio: false
+        });
         const video = document.getElementById('camVideo');
         video.srcObject = cameraStream;
+        video.style.transform = cameraFacingMode === 'user' ? 'scaleX(-1)' : 'none';
+        const swBtn = document.getElementById('switchCamBtn');
+        if (swBtn) {
+          swBtn.textContent = cameraFacingMode === 'user' ? 'Back Camera' : 'Front Camera';
+        }
         document.getElementById('cameraBox').classList.add('open');
       } catch (_) {
         document.getElementById('mobileCamInput').click();
       }
+    }
+
+    function switchCamera() {
+      const nextMode = cameraFacingMode === 'user' ? 'environment' : 'user';
+      openCamera(nextMode);
     }
 
     function closeCamera() {
